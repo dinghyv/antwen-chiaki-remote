@@ -7,6 +7,8 @@
 #include <QUrl>
 #include <QKeySequence>
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <chiaki/config.h>
 
@@ -278,6 +280,7 @@ Settings::Settings(const QString &conf, QObject *parent) : QObject(parent),
 	LoadHiddenHosts();
 	LoadManualHosts();
 	LoadControllerMappings();
+	LoadPsnAccounts();
 	default_settings.setFallbacksEnabled(false);
 	MigrateSettings(&default_settings);
 	MigrateVideoProfile(&default_settings);
@@ -301,6 +304,7 @@ void Settings::ExportSettings(QString filepath)
 	SaveHiddenHosts(&settings_backup);
 	SaveManualHosts(&settings_backup);
 	SaveControllerMappings(&settings_backup);
+	SavePsnAccounts(&settings_backup);
     QStringList keys = settings.allKeys();
     for( QStringList::iterator i = keys.begin(); i != keys.end(); i++ )
     {
@@ -351,6 +355,7 @@ void Settings::ImportSettings(QString filepath)
 	LoadHiddenHosts(&settings_backup);
 	LoadManualHosts(&settings_backup);
 	LoadControllerMappings(&settings_backup);
+	LoadPsnAccounts(&settings_backup);
 	QString profile = settings_backup.value("settings/this_profile").toString();
 	if(profile.isEmpty())
 	{
@@ -359,6 +364,7 @@ void Settings::ImportSettings(QString filepath)
 		SaveHiddenHosts();
 		SaveManualHosts();
 		SaveControllerMappings();
+		SavePsnAccounts();
 		QStringList keys = settings_backup.allKeys();
 		for( QStringList::iterator i = keys.begin(); i != keys.end(); i++ )
 		{
@@ -1091,6 +1097,284 @@ QString Settings::GetPsnAccountId() const
 void Settings::SetPsnAccountId(QString account_id)
 {
 	settings.setValue("settings/psn_account_id", account_id);
+}
+
+static void extractJwtAccountInfo(const QString &jwt, QString &out_account_id, QString &out_region)
+{
+	const QStringList parts = jwt.split('.');
+	if(parts.size() < 2)
+		return;
+	const QByteArray payload = QByteArray::fromBase64(parts[1].toUtf8(), QByteArray::Base64UrlEncoding);
+	const QJsonDocument doc = QJsonDocument::fromJson(payload);
+	if(!doc.isObject())
+		return;
+	const QJsonObject obj = doc.object();
+	if(out_account_id.isEmpty())
+	{
+		out_account_id = obj.value("sub").toString();
+		if(out_account_id.isEmpty())
+			out_account_id = obj.value("account_id").toString();
+	}
+	if(out_region.isEmpty())
+	{
+		out_region = obj.value("legal_country").toString();
+		if(out_region.isEmpty())
+			out_region = obj.value("country_code").toString();
+	}
+}
+
+static QString decodeLittleEndianAccountIdB64(const QString &b64)
+{
+	if(b64.isEmpty())
+		return {};
+	QByteArray raw = QByteArray::fromBase64(b64.toUtf8());
+	if(raw.size() != 8)
+		return {};
+	quint64 val = 0;
+	for(int i = 0; i < 8; i++)
+		val |= (static_cast<quint64>(static_cast<unsigned char>(raw.at(i))) << (8 * i));
+	return val > 0 ? QString::number(val) : QString();
+}
+
+void Settings::LoadPsnAccounts(QSettings *qsettings)
+{
+	QSettings *src = qsettings ? qsettings : &settings;
+	psn_accounts.clear();
+	int count = src->beginReadArray("psn_accounts");
+	for(int i = 0; i < count; i++)
+	{
+		src->setArrayIndex(i);
+		PsnAccountEntry e;
+		e.account_id = src->value("account_id").toString();
+		e.psn_account_id_b64 = src->value("psn_account_id_b64").toString();
+		e.online_id = src->value("online_id").toString();
+		e.region = src->value("region").toString();
+		e.access_token = src->value("access_token").toString();
+		e.refresh_token = src->value("refresh_token").toString();
+		e.expiry = src->value("expiry").toString();
+		if(!e.account_id.isEmpty() || !e.psn_account_id_b64.isEmpty() || !e.access_token.isEmpty())
+			psn_accounts.append(e);
+	}
+	src->endArray();
+	active_psn_account_id = src->value("settings/active_psn_account_id").toString();
+
+	if(psn_accounts.isEmpty())
+	{
+		const QString legacy_b64 = src->value("settings/psn_account_id").toString();
+		const QString legacy_tok = src->value("settings/psn_auth_token").toString();
+		const QString legacy_rt = src->value("settings/psn_refresh_token").toString();
+		const QString legacy_exp = src->value("settings/psn_auth_token_expiry").toString();
+		if(!legacy_b64.isEmpty() || !legacy_tok.isEmpty() || !legacy_rt.isEmpty())
+		{
+			PsnAccountEntry e;
+			e.psn_account_id_b64 = legacy_b64;
+			e.access_token = legacy_tok;
+			e.refresh_token = legacy_rt;
+			e.expiry = legacy_exp;
+			extractJwtAccountInfo(legacy_tok, e.account_id, e.region);
+			if(e.account_id.isEmpty())
+				e.account_id = decodeLittleEndianAccountIdB64(legacy_b64);
+			if(e.account_id.isEmpty())
+				e.account_id = !legacy_b64.isEmpty() ? legacy_b64 : QStringLiteral("default");
+			psn_accounts.append(e);
+			active_psn_account_id = e.account_id;
+			if(!qsettings)
+				SavePsnAccounts();
+		}
+	}
+	else if(active_psn_account_id.isEmpty() && !psn_accounts.isEmpty())
+	{
+		active_psn_account_id = psn_accounts.first().account_id;
+	}
+}
+
+void Settings::SavePsnAccounts(QSettings *qsettings)
+{
+	QSettings *dst = qsettings ? qsettings : &settings;
+	dst->remove("psn_accounts");
+	dst->beginWriteArray("psn_accounts");
+	for(int i = 0; i < psn_accounts.size(); i++)
+	{
+		dst->setArrayIndex(i);
+		const auto &e = psn_accounts.at(i);
+		dst->setValue("account_id", e.account_id);
+		dst->setValue("psn_account_id_b64", e.psn_account_id_b64);
+		dst->setValue("online_id", e.online_id);
+		dst->setValue("region", e.region);
+		dst->setValue("access_token", e.access_token);
+		dst->setValue("refresh_token", e.refresh_token);
+		dst->setValue("expiry", e.expiry);
+	}
+	dst->endArray();
+	dst->setValue("settings/active_psn_account_id", active_psn_account_id);
+}
+
+void Settings::UpsertPsnAccount(const PsnAccountEntry &entry, bool activate)
+{
+	PsnAccountEntry incoming = entry;
+	extractJwtAccountInfo(incoming.access_token, incoming.account_id, incoming.region);
+	if(incoming.account_id.isEmpty())
+		incoming.account_id = decodeLittleEndianAccountIdB64(incoming.psn_account_id_b64);
+	if(incoming.account_id.isEmpty())
+		incoming.account_id = incoming.psn_account_id_b64;
+
+	int found_idx = -1;
+	for(int i = 0; i < psn_accounts.size(); i++)
+	{
+		const auto &cur = psn_accounts.at(i);
+		if((!incoming.account_id.isEmpty() && cur.account_id == incoming.account_id) ||
+			(!incoming.psn_account_id_b64.isEmpty() && cur.psn_account_id_b64 == incoming.psn_account_id_b64))
+		{
+			found_idx = i;
+			break;
+		}
+	}
+
+	if(found_idx >= 0)
+	{
+		PsnAccountEntry &dst = psn_accounts[found_idx];
+		if(!incoming.account_id.isEmpty())
+			dst.account_id = incoming.account_id;
+		if(!incoming.psn_account_id_b64.isEmpty())
+			dst.psn_account_id_b64 = incoming.psn_account_id_b64;
+		if(!incoming.online_id.isEmpty())
+			dst.online_id = incoming.online_id;
+		if(!incoming.region.isEmpty())
+			dst.region = incoming.region;
+		if(!incoming.access_token.isEmpty())
+			dst.access_token = incoming.access_token;
+		if(!incoming.refresh_token.isEmpty())
+			dst.refresh_token = incoming.refresh_token;
+		if(!incoming.expiry.isEmpty())
+			dst.expiry = incoming.expiry;
+		incoming = dst;
+	}
+	else
+	{
+		psn_accounts.append(incoming);
+	}
+
+	if(activate)
+	{
+		active_psn_account_id = incoming.account_id;
+		if(!incoming.psn_account_id_b64.isEmpty())
+			SetPsnAccountId(incoming.psn_account_id_b64);
+		if(!incoming.access_token.isEmpty())
+			SetPsnAuthToken(incoming.access_token);
+		if(!incoming.refresh_token.isEmpty())
+			SetPsnRefreshToken(incoming.refresh_token);
+		if(!incoming.expiry.isEmpty())
+			SetPsnAuthTokenExpiry(incoming.expiry);
+	}
+
+	SavePsnAccounts();
+	settings.sync();
+	emit PsnAccountsUpdated();
+}
+
+bool Settings::SwitchPsnAccount(const QString &account_id)
+{
+	for(const auto &e : psn_accounts)
+	{
+		if(e.account_id == account_id || e.psn_account_id_b64 == account_id)
+		{
+			active_psn_account_id = e.account_id;
+			SetPsnAccountId(e.psn_account_id_b64);
+			SetPsnAuthToken(e.access_token);
+			SetPsnRefreshToken(e.refresh_token);
+			SetPsnAuthTokenExpiry(e.expiry);
+			SavePsnAccounts();
+			settings.sync();
+			emit PsnAccountsUpdated();
+			return true;
+		}
+	}
+	return false;
+}
+
+void Settings::RemovePsnAccount(const QString &account_id)
+{
+	int removed = 0;
+	for(int i = psn_accounts.size() - 1; i >= 0; i--)
+	{
+		if(psn_accounts.at(i).account_id == account_id || psn_accounts.at(i).psn_account_id_b64 == account_id)
+		{
+			psn_accounts.removeAt(i);
+			removed++;
+		}
+	}
+	if(!removed)
+		return;
+
+	if(active_psn_account_id == account_id || !std::any_of(psn_accounts.begin(), psn_accounts.end(),
+		[this](const PsnAccountEntry &e) { return e.account_id == active_psn_account_id; }))
+	{
+		if(!psn_accounts.isEmpty())
+		{
+			const auto &next = psn_accounts.first();
+			active_psn_account_id = next.account_id;
+			SetPsnAccountId(next.psn_account_id_b64);
+			SetPsnAuthToken(next.access_token);
+			SetPsnRefreshToken(next.refresh_token);
+			SetPsnAuthTokenExpiry(next.expiry);
+		}
+		else
+		{
+			active_psn_account_id.clear();
+			SetPsnAccountId(QString());
+			SetPsnAuthToken(QString());
+			SetPsnRefreshToken(QString());
+			SetPsnAuthTokenExpiry(QString());
+		}
+	}
+	SavePsnAccounts();
+	settings.sync();
+	emit PsnAccountsUpdated();
+}
+
+void Settings::UpdateActivePsnTokens(const QString &access_token, const QString &refresh_token, const QString &expiry)
+{
+	SetPsnAuthToken(access_token);
+	SetPsnRefreshToken(refresh_token);
+	SetPsnAuthTokenExpiry(expiry);
+
+	QString jwt_id;
+	QString jwt_region;
+	extractJwtAccountInfo(access_token, jwt_id, jwt_region);
+	const QString cur_b64 = GetPsnAccountId();
+
+	bool updated = false;
+	for(auto &e : psn_accounts)
+	{
+		if((!active_psn_account_id.isEmpty() && e.account_id == active_psn_account_id) ||
+			(!jwt_id.isEmpty() && e.account_id == jwt_id) ||
+			(!cur_b64.isEmpty() && e.psn_account_id_b64 == cur_b64))
+		{
+			e.access_token = access_token;
+			e.refresh_token = refresh_token;
+			e.expiry = expiry;
+			if(e.region.isEmpty() && !jwt_region.isEmpty())
+				e.region = jwt_region;
+			updated = true;
+			break;
+		}
+	}
+	if(!updated)
+	{
+		PsnAccountEntry e;
+		e.account_id = !jwt_id.isEmpty() ? jwt_id : active_psn_account_id;
+		e.psn_account_id_b64 = cur_b64;
+		e.region = jwt_region;
+		e.access_token = access_token;
+		e.refresh_token = refresh_token;
+		e.expiry = expiry;
+		psn_accounts.append(e);
+		if(active_psn_account_id.isEmpty())
+			active_psn_account_id = e.account_id;
+	}
+	SavePsnAccounts();
+	settings.sync();
+	emit PsnAccountsUpdated();
 }
 
 ChiakiConnectVideoProfile Settings::GetVideoProfileLocalPS4()

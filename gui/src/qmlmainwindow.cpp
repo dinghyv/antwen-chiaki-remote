@@ -45,6 +45,7 @@ extern "C" {
 #include <QQuickItem>
 #include <QQmlEngine>
 #include <QQmlComponent>
+#include <QQmlIncubationController>
 #include <QQuickRenderTarget>
 #include <QQuickRenderControl>
 #include <QQuickGraphicsDevice>
@@ -2509,6 +2510,31 @@ pl_gpu QmlMainWindow::placeboGpu() const
     return nullptr;
 }
 
+// Render-control windows may not provide Qt Quick's usual incubation driver.
+// Give asynchronous Loaders a small GUI-thread budget instead of creating their
+// entire object tree synchronously when a settings page is opened.
+class UiIncubationController : public QObject, public QQmlIncubationController
+{
+public:
+    explicit UiIncubationController(QObject *parent) : QObject(parent)
+    {
+        timer.setInterval(1);
+        connect(&timer, &QTimer::timeout, this, [this]() { incubateFor(2); });
+    }
+
+protected:
+    void incubatingObjectCountChanged(int count) override
+    {
+        if (count)
+            timer.start();
+        else
+            timer.stop();
+    }
+
+private:
+    QTimer timer;
+};
+
 class RenderControl : public QQuickRenderControl
 {
 public:
@@ -2519,7 +2545,8 @@ public:
 
     QWindow *renderWindow(QPoint *offset) override
     {
-        Q_UNUSED(offset);
+        if (offset)
+            *offset = QPoint(0, 0);
         return window;
     }
 
@@ -2875,21 +2902,35 @@ void QmlMainWindow::setVideoPreset(VideoPreset preset)
     emit videoPresetChanged();
 }
 
+static bool s_desktop_ui_mode = false;
+
+void QmlMainWindow::setDesktopUIMode(bool desktop)
+{
+    s_desktop_ui_mode = desktop;
+}
+
+bool QmlMainWindow::isDesktopUIMode()
+{
+    return s_desktop_ui_mode;
+}
+
 void QmlMainWindow::setSettings(Settings *new_settings)
 {
     settings = new_settings;
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
+    const QString base_name = QStringLiteral("chiaki-ng");
     if(profile.isEmpty())
-        QGuiApplication::setApplicationDisplayName("chiaki-ng");
+        QGuiApplication::setApplicationDisplayName(base_name);
     else
-        QGuiApplication::setApplicationDisplayName(QString("chiaki-ng:%1").arg(profile));
+        QGuiApplication::setApplicationDisplayName(QString("%1:%2").arg(base_name, profile));
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
 void QmlMainWindow::show()
 {
-    QQmlComponent component(qml_engine, QUrl(QStringLiteral("qrc:/Main.qml")));
+    const QUrl root_qml_url = QUrl(QStringLiteral("qrc:/desktop/MainDesktop.qml"));
+    QQmlComponent component(qml_engine, root_qml_url);
     if (!component.isReady()) {
         qCCritical(chiakiGui) << "Component not ready\n" << component.errors();
         QMetaObject::invokeMethod(QGuiApplication::instance(), &QGuiApplication::quit, Qt::QueuedConnection);
@@ -2910,20 +2951,22 @@ void QmlMainWindow::show()
         QMetaObject::invokeMethod(quick_item, "showRendererFallbackDialog",
                                   Q_ARG(QVariant, QVariant::fromValue(reason)));
     }
-    auto screen_size = QGuiApplication::primaryScreen()->availableSize();
-    resize(screen_size);
-
-    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope")
+    auto avail = QGuiApplication::primaryScreen()->availableGeometry();
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope") {
+        resize(avail.size());
         fullscreenTime();
-    else
-    {
-        if(!settings->GetGeometry().isEmpty())
-        {
+    } else {
+        setMinimumSize(QSize(920, 600));
+        if (!settings->GetGeometry().isEmpty()) {
             setGeometry(settings->GetGeometry());
             showNormal();
+        } else {
+            const int w = qMin(1260, qMax(960, int(avail.width() * 0.82)));
+            const int h = qMin(800, qMax(640, int(avail.height() * 0.82)));
+            resize(QSize(w, h));
+            setPosition(avail.x() + (avail.width() - w) / 2, avail.y() + (avail.height() - h) / 2);
+            showNormal();
         }
-        else
-            showMaximized();
         setWindowAdjustable(true);
     }
 }
@@ -5152,8 +5195,12 @@ renderer_backend_ready:
 
     qml_engine = new QQmlEngine(this);
     qml_engine->addImageProvider(QStringLiteral("svg"), new QmlSvgProvider);
-    if (!qml_engine->incubationController())
-        qml_engine->setIncubationController(quick_window->incubationController());
+    if (!qml_engine->incubationController()) {
+        auto *controller = quick_window->incubationController();
+        if (!controller)
+            controller = new UiIncubationController(qml_engine);
+        qml_engine->setIncubationController(controller);
+    }
     connect(qml_engine, &QQmlEngine::quit, this, &QWindow::close);
 
     backend = new QmlBackend(settings, this);
@@ -7731,6 +7778,12 @@ bool QmlMainWindow::event(QEvent *event)
         }
         break;
     case QEvent::KeyPress:
+        if (qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE")) {
+            auto *key = static_cast<QKeyEvent*>(event);
+            qCInfo(chiakiGui) << "UiNav host key=" << key->key() << "spontaneous=" << key->spontaneous()
+                             << "repeat=" << key->isAutoRepeat() << "scan=" << key->nativeScanCode()
+                             << "timestamp=" << key->timestamp();
+        }
         if (handleShortcut(static_cast<QKeyEvent*>(event)))
             return true;
     case QEvent::KeyRelease:

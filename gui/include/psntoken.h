@@ -26,6 +26,8 @@ signals:
 private:
     QString basicAuthHeader;
     Settings *settings = {};
+    QString pendingRefreshToken;
+    bool triedV3Refresh = false;
 
 private slots:
     void handleAccessTokenResponse(const QString& url, const QJsonDocument& jsonDocument);

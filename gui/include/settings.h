@@ -193,6 +193,17 @@ enum class PlaceboToneMappingMetadata {
 	CieY
 };
 
+struct PsnAccountEntry
+{
+	QString account_id;
+	QString psn_account_id_b64;
+	QString online_id;
+	QString region;
+	QString access_token;
+	QString refresh_token;
+	QString expiry;
+};
+
 class Settings : public QObject
 {
 	Q_OBJECT
@@ -208,6 +219,8 @@ class Settings : public QObject
 		QMap<QString, RegisteredHost> nickname_registered_hosts;
 		QMap<QString, QString> controller_mappings;
 		QList<QString> profiles;
+		QList<PsnAccountEntry> psn_accounts;
+		QString active_psn_account_id;
 		size_t ps4s_registered;
 		QMap<int, ManualHost> manual_hosts;
 		int manual_hosts_id_next;
@@ -223,6 +236,9 @@ class Settings : public QObject
 
 		void LoadControllerMappings(QSettings *qsettings = nullptr);
 		void SaveControllerMappings(QSettings *qsettings = nullptr);
+
+		void LoadPsnAccounts(QSettings *qsettings = nullptr);
+		void SavePsnAccounts(QSettings *qsettings = nullptr);
 
 		void LoadProfiles();
 		void SaveProfiles();
@@ -480,6 +496,13 @@ class Settings : public QObject
 
 		QString GetPsnAccountId() const;
 		void SetPsnAccountId(QString account_id);
+
+		QList<PsnAccountEntry> GetPsnAccounts() const { return psn_accounts; }
+		QString GetActivePsnAccountId() const { return active_psn_account_id; }
+		void UpsertPsnAccount(const PsnAccountEntry &entry, bool activate = true);
+		bool SwitchPsnAccount(const QString &account_id);
+		void RemovePsnAccount(const QString &account_id);
+		void UpdateActivePsnTokens(const QString &access_token, const QString &refresh_token, const QString &expiry);
 
 		QString GetTimeFormat() const     { return time_format; }
 		void ClearKeyMapping();
@@ -744,6 +767,7 @@ class Settings : public QObject
 		void CurrentProfileChanged();
 		void ProfilesUpdated();
 		void PlaceboSettingsUpdated();
+		void PsnAccountsUpdated();
 };
 
 #endif // CHIAKI_SETTINGS_H

@@ -1109,7 +1109,6 @@ static void regist_cb(ChiakiRegistEvent *event, void *user)
 	{
 		case CHIAKI_REGIST_EVENT_TYPE_FINISHED_SUCCESS:
 			CHIAKI_LOGI(session->log, "%s successfully registered for Remote Play", event->registered_host->server_nickname);
-			if(session->auto_regist)
 			{
 				ChiakiEvent event_auto_regist = { 0 };
 				event_auto_regist.type = CHIAKI_EVENT_REGIST;

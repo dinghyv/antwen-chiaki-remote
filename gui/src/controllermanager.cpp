@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QByteArray>
 #include <QTimer>
+#include <QDebug>
 
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 #include <SDL.h>
@@ -153,6 +154,9 @@ ControllerManager::ControllerManager(QObject *parent)
 	if(SDL_Init(SDL_INIT_GAMECONTROLLER) < 0)
 		return;
 
+	ui_axis_timer_x.start();
+	ui_axis_timer_y.start();
+	ui_btn_timer.start();
 	auto timer = new QTimer(this);
 	connect(timer, &QTimer::timeout, this, &ControllerManager::HandleEvents);
 	timer->start(UPDATE_INTERVAL_MS);
@@ -167,8 +171,40 @@ ControllerManager::ControllerManager(QObject *parent)
 ControllerManager::~ControllerManager()
 {
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	CloseUiControllers();
 	open_controllers.clear();
 	SDL_Quit();
+#endif
+}
+
+void ControllerManager::CloseUiControllers()
+{
+#ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	for(auto *ctrl : std::as_const(ui_controllers))
+	{
+		if(ctrl)
+			SDL_GameControllerClose(ctrl);
+	}
+	ui_controllers.clear();
+#endif
+}
+
+void ControllerManager::SetUiNavigationEnabled(bool enabled)
+{
+	if(ui_navigation_enabled == enabled)
+		return;
+	ui_navigation_enabled = enabled;
+#ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	if(!enabled)
+	{
+		CloseUiControllers();
+		ui_axis_dir_x = 0;
+		ui_axis_dir_y = 0;
+	}
+	else
+	{
+		UpdateAvailableControllers();
+	}
 #endif
 }
 
@@ -232,6 +268,33 @@ void ControllerManager::UpdateAvailableControllers()
 		available_controllers = std::move(current_controllers);
 		emit AvailableControllersUpdated();
 	}
+
+	if(ui_navigation_enabled)
+	{
+		for(auto it = ui_controllers.begin(); it != ui_controllers.end(); )
+		{
+			if(!available_controllers.contains(it.key()))
+			{
+				if(it.value())
+					SDL_GameControllerClose(it.value());
+				it = ui_controllers.erase(it);
+			}
+			else
+				++it;
+		}
+		for(int i=0; i<SDL_NumJoysticks(); i++)
+		{
+			if(!SDL_IsGameController(i))
+				continue;
+			SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+			if(available_controllers.contains(id) && !ui_controllers.contains(id))
+			{
+				SDL_GameController *ctrl = SDL_GameControllerOpen(i);
+				if(ctrl)
+					ui_controllers.insert(id, ctrl);
+			}
+		}
+	}
 #endif
 }
 
@@ -267,6 +330,8 @@ void ControllerManager::HandleEvents()
 			case SDL_CONTROLLERBUTTONUP:
 			case SDL_CONTROLLERBUTTONDOWN:
 			case SDL_CONTROLLERAXISMOTION:
+				if(ui_navigation_enabled && is_app_active && !creating_controller_mapping)
+					HandleUiNavigationEvent(event);
 #if not defined(CHIAKI_ENABLE_SETSU) and SDL_VERSION_ATLEAST(2, 0, 14)
 			case SDL_CONTROLLERSENSORUPDATE:
 			case SDL_CONTROLLERTOUCHPADDOWN:
@@ -282,6 +347,114 @@ void ControllerManager::HandleEvents()
 }
 
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+void ControllerManager::EmitUiNavigationKey(int qt_key, int fallback_qt_key, int min_interval_ms)
+{
+	if(ui_btn_timer.isValid() && ui_last_nav_key == qt_key && ui_btn_timer.elapsed() < min_interval_ms)
+		return;
+	ui_last_nav_key = qt_key;
+	ui_btn_timer.restart();
+	if(qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE"))
+	{
+		static quint64 sequence = 0;
+		qInfo() << "UiNav emit seq=" << ++sequence << "manager=" << this << "key=" << qt_key;
+	}
+	emit UiNavigationKey(qt_key, fallback_qt_key);
+}
+
+void ControllerManager::HandleUiNavigationEvent(const SDL_Event &event)
+{
+	if(event.type == SDL_CONTROLLERBUTTONDOWN)
+	{
+		if(qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE"))
+			qInfo() << "UiNav SDL button device=" << event.cbutton.which << "button=" << event.cbutton.button << "timestamp=" << event.cbutton.timestamp;
+		switch(event.cbutton.button)
+		{
+			case SDL_CONTROLLER_BUTTON_DPAD_UP:
+				EmitUiNavigationKey(Qt::Key_Up, Qt::Key_Backtab, 180);
+				break;
+			case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+				EmitUiNavigationKey(Qt::Key_Down, Qt::Key_Tab, 180);
+				break;
+			case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+				EmitUiNavigationKey(Qt::Key_Left, Qt::Key_Backtab, 180);
+				break;
+			case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+				EmitUiNavigationKey(Qt::Key_Right, Qt::Key_Tab, 180);
+				break;
+			case SDL_CONTROLLER_BUTTON_A:
+				EmitUiNavigationKey(Qt::Key_Return, 0, 200);
+				break;
+			case SDL_CONTROLLER_BUTTON_B:
+				EmitUiNavigationKey(Qt::Key_Escape, 0, 200);
+				break;
+			case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+				EmitUiNavigationKey(Qt::Key_Backtab, 0, 180);
+				break;
+			case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+				EmitUiNavigationKey(Qt::Key_Tab, 0, 180);
+				break;
+			default:
+				break;
+		}
+		return;
+	}
+
+	if(event.type == SDL_CONTROLLERAXISMOTION)
+	{
+		const int trigger = 23000;
+		const int release = 11000;
+		const int initial_hold_ms = 520;
+		const int repeat_ms = 220;
+		const int val = event.caxis.value;
+		if(event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
+		{
+			SDL_GameController *ctrl = ui_controllers.value(event.caxis.which, nullptr);
+			const int other = ctrl ? qAbs(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTY)) : 0;
+			int dir = (val > trigger && qAbs(val) >= other) ? 1 : (val < -trigger && qAbs(val) >= other ? -1 : (qAbs(val) < release ? 0 : ui_axis_dir_x));
+			if(dir == 0)
+			{
+				ui_axis_dir_x = 0;
+				ui_axis_repeating_x = false;
+				return;
+			}
+			const qint64 wait_ms = ui_axis_repeating_x ? repeat_ms : initial_hold_ms;
+			if(dir != ui_axis_dir_x || ui_axis_timer_x.elapsed() >= wait_ms)
+			{
+				ui_axis_repeating_x = (dir == ui_axis_dir_x);
+				ui_axis_dir_x = dir;
+				ui_axis_timer_x.restart();
+				if(dir > 0)
+					EmitUiNavigationKey(Qt::Key_Right, Qt::Key_Tab, 180);
+				else
+					EmitUiNavigationKey(Qt::Key_Left, Qt::Key_Backtab, 180);
+			}
+		}
+		else if(event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
+		{
+			SDL_GameController *ctrl = ui_controllers.value(event.caxis.which, nullptr);
+			const int other = ctrl ? qAbs(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTX)) : 0;
+			int dir = (val > trigger && qAbs(val) >= other) ? 1 : (val < -trigger && qAbs(val) >= other ? -1 : (qAbs(val) < release ? 0 : ui_axis_dir_y));
+			if(dir == 0)
+			{
+				ui_axis_dir_y = 0;
+				ui_axis_repeating_y = false;
+				return;
+			}
+			const qint64 wait_ms = ui_axis_repeating_y ? repeat_ms : initial_hold_ms;
+			if(dir != ui_axis_dir_y || ui_axis_timer_y.elapsed() >= wait_ms)
+			{
+				ui_axis_repeating_y = (dir == ui_axis_dir_y);
+				ui_axis_dir_y = dir;
+				ui_axis_timer_y.restart();
+				if(dir > 0)
+					EmitUiNavigationKey(Qt::Key_Down, Qt::Key_Tab, 180);
+				else
+					EmitUiNavigationKey(Qt::Key_Up, Qt::Key_Backtab, 180);
+			}
+		}
+	}
+}
+
 void ControllerManager::ControllerEvent(SDL_Event event)
 {
 	int device_id;

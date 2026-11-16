@@ -8,8 +8,10 @@
 #include <QObject>
 #include <QSet>
 #include <QMap>
+#include <QHash>
 #include <QString>
 #include <QTimer>
+#include <QElapsedTimer>
 
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 #include <SDL.h>
@@ -30,11 +32,24 @@ class ControllerManager : public QObject
 	private:
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 		QSet<SDL_JoystickID> available_controllers;
+		QHash<SDL_JoystickID, SDL_GameController*> ui_controllers;
+		QElapsedTimer ui_axis_timer_x;
+		QElapsedTimer ui_axis_timer_y;
+		QElapsedTimer ui_btn_timer;
+		int ui_last_nav_key = 0;
+		int ui_axis_dir_x = 0;
+		int ui_axis_dir_y = 0;
+		bool ui_axis_repeating_x = false;
+		bool ui_axis_repeating_y = false;
+		void CloseUiControllers();
+		void HandleUiNavigationEvent(const SDL_Event &event);
+		void EmitUiNavigationKey(int qt_key, int fallback_qt_key, int min_interval_ms);
 #endif
 		QMap<int, Controller *> open_controllers;
 		bool creating_controller_mapping;
 		bool joystick_allow_background_events;
 		bool is_app_active;
+		bool ui_navigation_enabled = true;
 		bool moved;
 		uint8_t dualsense_intensity;
 
@@ -56,6 +71,8 @@ class ControllerManager : public QObject
 		void SetButtonsByPos();
 		void SetAllowJoystickBackgroundEvents(bool enabled);
 		void SetIsAppActive(bool active);
+		void SetUiNavigationEnabled(bool enabled);
+		bool IsUiNavigationEnabled() const { return ui_navigation_enabled; }
 		void SetDualSenseIntensity(uint8_t intensity) { dualsense_intensity = intensity; };
 		uint8_t GetDualSenseIntensity() { return dualsense_intensity; };
 		void creatingControllerMapping(bool creating_controller_mapping);
@@ -66,6 +83,7 @@ class ControllerManager : public QObject
 		void AvailableControllersUpdated();
 		void ControllerMoved();
 		void AudioOutputDeviceAdded(const QString &name);
+		void UiNavigationKey(int qt_key, int fallback_qt_key);
 };
 
 class Controller : public QObject

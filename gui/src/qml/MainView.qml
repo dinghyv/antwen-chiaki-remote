@@ -135,7 +135,10 @@ Pane {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 400
                 flat: true
+                text: qsTr("Login to PSN")
+                icon.source: "qrc:/icons/r1.svg"
                 focusPolicy: Qt.NoFocus
+                onClicked: root.showPSNTokenDialog(false)
                 Material.roundedScale: Material.SmallScale
                 visible: !Chiaki.settings.psnAuthToken
             }

@@ -19,9 +19,8 @@ if(WIN32)
 	add_definitions(-DWIN32_LEAN_AND_MEAN)
 endif()
 
-set(SOURCE_FILES
+set(CORE_SOURCE_FILES
 	include/exception.h
-	src/main.cpp
 	include/discoverymanager.h
 	src/discoverymanager.cpp
 	include/streamsession.h
@@ -32,7 +31,6 @@ set(SOURCE_FILES
 	src/settings.cpp
 	include/host.h
 	src/host.cpp
-	res/resources.qrc
 	include/controllermanager.h
 	src/controllermanager.cpp
 	include/psnaccountid.h
@@ -41,7 +39,6 @@ set(SOURCE_FILES
 	src/psntoken.cpp
 	include/jsonrequester.h
 	src/jsonrequester.cpp
-	src/qml/qml.qrc
 	include/qmlmainwindow.h
 	src/qmlmainwindow.cpp
 	include/qmlbackend.h
@@ -55,6 +52,10 @@ set(SOURCE_FILES
 	include/systemdinhibit.h
 	src/systemdinhibit.cpp
 	)
+set(QRC_FILES
+	res/resources.qrc
+	src/qml/qml.qrc
+)
 set(RESOURCE_FILES "")
 
 if(APPLE)
@@ -68,81 +69,96 @@ elseif(WIN32)
 endif()
 
 if(CHIAKI_ENABLE_STEAMDECK_NATIVE AND LINUX)
-	list(APPEND SOURCE_FILES
+	list(APPEND CORE_SOURCE_FILES
 		include/sdinputcontext.h
 		src/sdinputcontext.cpp
 	)
 endif()
 
 if(APPLE)
-	list(APPEND SOURCE_FILES
+	list(APPEND CORE_SOURCE_FILES
 		include/macMicPermission.h
 		src/macMicPermission.m
 		include/macWakeSleep.h
 		src/macWakeSleep.cpp
 	)
 elseif(WIN32)
-	list(APPEND SOURCE_FILES
+	list(APPEND CORE_SOURCE_FILES
 		include/windowsWakeSleep.h
 		src/windowsWakeSleep.cpp
+		include/webview2_login.h
+		src/webview2_login.cpp
 	)
 endif()
 
-add_executable(chiaki WIN32
-		${RESOURCE_FILES}
-		${SOURCE_FILES}
-)
-target_include_directories(chiaki PRIVATE include)
-
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)
-target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 
-target_link_libraries(chiaki chiaki-lib)
-if(CHIAKI_ENABLE_CLI)
-	add_definitions(-DCHIAKI_ENABLE_CLI)
-	target_link_libraries(chiaki chiaki-cli-lib)
+add_library(chiaki_gui_deps INTERFACE)
+target_include_directories(chiaki_gui_deps INTERFACE include)
+if(WIN32)
+	target_include_directories(chiaki_gui_deps INTERFACE "${CMAKE_SOURCE_DIR}/third-party/webview2")
+	target_link_libraries(chiaki_gui_deps INTERFACE ole32)
+	if(MINGW)
+		set_source_files_properties(src/webview2_login.cpp PROPERTIES COMPILE_OPTIONS "-fms-extensions")
+	endif()
 endif()
 
-target_link_libraries(chiaki Qt::Core Qt::Gui Qt::GuiPrivate Qt::Concurrent Qt::Svg Qt::Qml Qt::Quick Qt::Widgets)
+target_link_libraries(chiaki_gui_deps INTERFACE PkgConfig::LIBPLACEBO placebo-libav-impl chiaki-lib)
+if(CHIAKI_ENABLE_CLI)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_ENABLE_CLI)
+	target_link_libraries(chiaki_gui_deps INTERFACE chiaki-cli-lib)
+endif()
+
+target_link_libraries(chiaki_gui_deps INTERFACE Qt::Core Qt::Gui Qt::GuiPrivate Qt::Concurrent Qt::Svg Qt::Qml Qt::Quick Qt::Widgets)
 if (${Qt6DBus_FOUND} AND NOT WIN32)
-	target_link_libraries(chiaki Qt::DBus)
+	target_link_libraries(chiaki_gui_deps INTERFACE Qt::DBus)
 if (NOT APPLE)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_HAVE_DBUS)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_HAVE_DBUS)
 endif()
 endif()
 if (${Qt6WebEngineQuick_FOUND})
-	target_link_libraries(chiaki Qt::WebEngineQuick)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_HAVE_WEBENGINE)
+	target_link_libraries(chiaki_gui_deps INTERFACE Qt::WebEngineQuick)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_HAVE_WEBENGINE)
 endif()
-target_link_libraries(chiaki SDL2::SDL2)
+target_link_libraries(chiaki_gui_deps INTERFACE SDL2::SDL2)
 if(CHIAKI_ENABLE_SPEEX)
-  target_link_libraries(chiaki PkgConfig::SpeexDSP)
-  target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_SPEEX)
+	target_link_libraries(chiaki_gui_deps INTERFACE PkgConfig::SpeexDSP)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_GUI_ENABLE_SPEEX)
 endif()
 if(CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER)
 endif()
 if(CHIAKI_ENABLE_SETSU)
-	target_link_libraries(chiaki setsu)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_SETSU)
+	target_link_libraries(chiaki_gui_deps INTERFACE setsu)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_GUI_ENABLE_SETSU)
 endif()
 if(CHIAKI_ENABLE_STEAMDECK_NATIVE)
-	target_link_libraries(chiaki sdeck)
-	target_compile_definitions(chiaki PRIVATE QT_STATICPLUGIN CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE)
+	target_link_libraries(chiaki_gui_deps INTERFACE sdeck)
+	target_compile_definitions(chiaki_gui_deps INTERFACE QT_STATICPLUGIN CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE)
 endif()
 if(CHIAKI_ENABLE_STEAM_SHORTCUT)
-	target_link_libraries(chiaki cpp-steam-tools)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_GUI_ENABLE_STEAM_SHORTCUT)
+	target_link_libraries(chiaki_gui_deps INTERFACE cpp-steam-tools)
+	target_compile_definitions(chiaki_gui_deps INTERFACE CHIAKI_GUI_ENABLE_STEAM_SHORTCUT)
 endif()
 if(NOT CHIAKI_ENABLE_FFMPEG_DECODER)
 	message(FATAL_ERROR "Chiaki GUI requires CHIAKI_ENABLE_FFMPEG_DECODER=ON")
 endif()
 if(APPLE)
-	target_link_libraries(chiaki "-framework AVFoundation" "-framework IOKit")
+	target_link_libraries(chiaki_gui_deps INTERFACE "-framework AVFoundation" "-framework IOKit")
 endif()
 
-# set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")
+add_library(chiaki_gui_core OBJECT ${CORE_SOURCE_FILES})
+target_link_libraries(chiaki_gui_core PRIVATE chiaki_gui_deps)
+
+add_executable(chiaki WIN32
+	src/main.cpp
+	$<TARGET_OBJECTS:chiaki_gui_core>
+	${QRC_FILES}
+	${RESOURCE_FILES}
+)
+target_link_libraries(chiaki PRIVATE chiaki_gui_deps)
+
 set_target_properties(chiaki PROPERTIES
 		MACOSX_BUNDLE TRUE
 		MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/MacOSXBundleInfo.plist.in"

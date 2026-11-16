@@ -245,8 +245,6 @@ Item {
     Component.onCompleted: {
         if (Chiaki.session)
             stack.replace(stack.get(0), streamViewComponent, {}, StackView.Immediate);
-        else if (Chiaki.autoConnect)
-            stack.replace(stack.get(0), autoConnectViewComponent, {}, StackView.Immediate);
     }
 
     Pane {

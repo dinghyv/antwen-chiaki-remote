@@ -7,6 +7,17 @@
 #include <QStyleHints>
 #include <QGuiApplication>
 #include <QQuickWindow>
+#include <QDebug>
+
+// These buttons already produce UiNavigationKey from the SDL event path.
+// Keep the state-based path for stream menus and the remaining shortcuts.
+static bool isMenuNavigationKey(Qt::Key key)
+{
+    return key == Qt::Key_Up || key == Qt::Key_Down
+        || key == Qt::Key_Left || key == Qt::Key_Right
+        || key == Qt::Key_Return || key == Qt::Key_Escape
+        || key == Qt::Key_PageUp || key == Qt::Key_PageDown;
+}
 
 static QVector<QPair<uint32_t, Qt::Key>> key_map = {
     { CHIAKI_CONTROLLER_BUTTON_DPAD_UP, Qt::Key_Up },
@@ -57,6 +68,8 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
             const bool pressed = buttons & k.first;
             const bool old_pressed = old_buttons & k.first;
             if (pressed && !old_pressed) {
+                if (ControllerManager::GetInstance()->IsUiNavigationEnabled() && isMenuNavigationKey(k.second))
+                    continue;
                 pressed_key = k.second;
                 sendKey(pressed_key);
                 repeat_running = 0;
@@ -116,6 +129,13 @@ QString QmlController::GetVIDPID() const
 
 void QmlController::sendKey(Qt::Key key, Qt::KeyboardModifiers modifiers)
 {
+    if (modifiers == Qt::NoModifier && isMenuNavigationKey(key)
+        && ControllerManager::GetInstance()->IsUiNavigationEnabled()) {
+        repeat_timer->stop();
+        return;
+    }
+    if (qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE"))
+        qInfo() << "UiNav legacy controller=" << this << "key=" << key << "modifiers=" << modifiers;
     // SDL2-compat/SDL3 on macOS can expose a single physical controller as
     // two devices, creating two QmlController instances that both fire for
     // the same button press. Deduplicate by VID:PID + key as a workaround

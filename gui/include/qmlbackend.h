@@ -5,6 +5,9 @@
 #include "qmlmainwindow.h"
 #include "qmlcontroller.h"
 #include "qmlsettings.h"
+#ifdef Q_OS_WINDOWS
+#include "webview2_login.h"
+#endif
 
 #include <QObject>
 #include <QMutex>
@@ -93,6 +96,9 @@ class QmlBackend : public QObject
     Q_PROPERTY(bool controllerMappingInProgress READ controllerMappingInProgress NOTIFY controllerMappingInProgressChanged)
     Q_PROPERTY(bool controllerMappingAltered READ controllerMappingAltered NOTIFY controllerMappingAlteredChanged)
     Q_PROPERTY(bool enableAnalogStickMapping READ enableAnalogStickMapping WRITE setEnableAnalogStickMapping NOTIFY enableAnalogStickMappingChanged)
+    Q_PROPERTY(QVariantList psnAccounts READ psnAccounts NOTIFY psnAccountsChanged)
+    Q_PROPERTY(QString activePsnAccountId READ activePsnAccountId NOTIFY psnAccountsChanged)
+    Q_PROPERTY(bool updatingPsnHosts READ isUpdatingPsnHosts NOTIFY updatingPsnHostsChanged)
 
 public:
 
@@ -128,6 +134,10 @@ public:
     QVariantList hosts() const;
 
     QVariantList hiddenHosts() const;
+
+    QVariantList psnAccounts() const;
+    QString activePsnAccountId() const { return settings ? settings->GetActivePsnAccountId() : QString(); }
+    bool isUpdatingPsnHosts() const { return updating_psn_hosts; }
 
     QVariantList currentControllerMapping() const;
 
@@ -192,8 +202,15 @@ public:
     Q_INVOKABLE void sessionGoHome();
     Q_INVOKABLE void enterPin(const QString &pin);
     Q_INVOKABLE QUrl psnLoginUrl() const;
+    Q_INVOKABLE QUrl psnQrLoginUrl() const;
+    Q_INVOKABLE bool openWebView2Login(bool token_mode, bool fresh_session = true);
+    Q_INVOKABLE void cancelWebView2Login();
     Q_INVOKABLE bool checkPsnRedirectURL(const QUrl &url) const;
     Q_INVOKABLE bool handlePsnLoginRedirect(const QUrl &url);
+    Q_INVOKABLE void switchPsnAccount(const QString &account_id);
+    Q_INVOKABLE void removePsnAccount(const QString &account_id);
+    Q_INVOKABLE void refreshPsnHosts();
+    Q_INVOKABLE bool navigateFocus(int qt_key);
     Q_INVOKABLE void stopAutoConnect();
     Q_INVOKABLE void setConsolePin(int index, QString console_pin);
     Q_INVOKABLE QString openPsnLink();
@@ -236,6 +253,8 @@ signals:
     void hostsChanged();
     void hiddenHostsChanged();
     void psnTokenChanged();
+    void psnAccountsChanged();
+    void updatingPsnHostsChanged();
     void psnCredsExpired();
     void autoConnectChanged();
     void wakeupStartInitiated();
@@ -249,6 +268,9 @@ signals:
     void registDialogRequested(const QString &host, bool ps5, const QString &duid);
     void psnLoginAccountIdDone(const QString &accountId);
     void psnLoginAccountIdError(const QString &error);
+    void webView2LoginUrlCaptured(const QString &url, bool tokenMode);
+    void webView2LoginFailed(const QString &error, bool tokenMode);
+    void webView2LoginCancelled(bool tokenMode);
 
 private:
     struct DisplayServer {
@@ -264,8 +286,8 @@ private:
         bool registered;
 
         QString GetHostAddr() const { return discovered ? discovery_host.host_addr : manual_host.GetHost(); }
-        bool IsPS5() const { return discovered ? discovery_host.ps5 :
-            (registered ? chiaki_target_is_ps5(registered_host.GetTarget()) : true); }
+        bool IsPS5() const { return !duid.isEmpty() ? psn_host.IsPS5() : (discovered ? discovery_host.ps5 :
+            (registered ? chiaki_target_is_ps5(registered_host.GetTarget()) : true)); }
     };
 
     DisplayServer displayServerAt(int index) const;
@@ -276,6 +298,7 @@ private:
     void updateDiscoveryHosts();
     void updatePsnHosts();
     void updatePsnHostsThread();
+    void enrichActivePsnProfileIfNeeded();
     void updateAudioVolume();
     void resumeFromSleep();
     uint32_t getStreamShortcut() const;
@@ -337,6 +360,11 @@ private:
     bool wakeup_start = false;
     QMap<QString, PsnHost> psn_hosts = {};
     QMap<QString, PsnHost> psn_nickname_hosts = {};
+#ifdef Q_OS_WINDOWS
+    WebView2LoginSession webview2_login;
+    QTimer *webview2_poll_timer = {};
+    bool webview2_token_mode = false;
+#endif
 #ifdef CHIAKI_HAVE_WEBENGINE
     SecUaRequestInterceptor * request_interceptor = {};
 #endif

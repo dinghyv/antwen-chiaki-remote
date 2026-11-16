@@ -5,6 +5,7 @@
 #include "controllermanager.h"
 #include "psnaccountid.h"
 #include "psntoken.h"
+#include "jsonrequester.h"
 #include "systemdinhibit.h"
 #include "chiaki/remote/holepunch.h"
 #ifdef Q_OS_MACOS
@@ -30,8 +31,13 @@
 #include <QImageReader>
 #include <QProcessEnvironment>
 #include <QDesktopServices>
+#include <QStandardPaths>
 #include <QtConcurrent>
 #include <QTimer>
+#include <QDir>
+#include <QDateTime>
+#include <QKeyEvent>
+#include <QQuickItem>
 
 extern "C" {
 #include <chiaki/time.h>
@@ -307,7 +313,10 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     connect(&psn_connection_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(this, &QmlBackend::psnConnect, worker, &PsnConnectionWorker::ConnectPsnConnection);
     connect(worker, &PsnConnectionWorker::resultReady, this, &QmlBackend::checkPsnConnection);
-    connect(&psn_hosts_watcher, &QFutureWatcher<void>::finished, [this]{ this->updating_psn_hosts = false; });
+    connect(&psn_hosts_watcher, &QFutureWatcher<void>::finished, [this]{
+        this->updating_psn_hosts = false;
+        emit this->updatingPsnHostsChanged();
+    });
     psn_connection_thread.start();
 
     setConnectState(PsnConnectState::NotStarted);
@@ -332,10 +341,62 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     connect(settings, &Settings::HiddenHostsUpdated, this, &QmlBackend::hiddenHostsChanged);
     connect(settings, &Settings::ManualHostsUpdated, this, &QmlBackend::hostsChanged);
     connect(settings, &Settings::CurrentProfileChanged, this, &QmlBackend::profileChanged);
+    connect(settings, &Settings::PsnAccountsUpdated, this, &QmlBackend::psnAccountsChanged);
+    connect(settings, &Settings::PsnAccountsUpdated, this, &QmlBackend::psnTokenChanged);
     connect(&discovery_manager, &DiscoveryManager::HostsUpdated, this, &QmlBackend::updateDiscoveryHosts);
     discovery_manager.SetSettings(settings);
     setDiscoveryEnabled(true);
     connect(ControllerManager::GetInstance(), &ControllerManager::AvailableControllersUpdated, this, &QmlBackend::updateControllers);
+    connect(ControllerManager::GetInstance(), &ControllerManager::UiNavigationKey, this, [this](int qt_key, int fallback_qt_key) {
+        if (!this->window || !this->window->quickWindow() || session)
+            return;
+        QQuickWindow *qw = this->window->quickWindow();
+        QQuickItem *cur = qobject_cast<QQuickItem*>(qw->activeFocusItem());
+        const bool isArrow = (qt_key == Qt::Key_Up || qt_key == Qt::Key_Down || qt_key == Qt::Key_Left || qt_key == Qt::Key_Right);
+        bool wantsArrow = false;
+        for (QQuickItem *owner = cur; isArrow && owner && !wantsArrow; owner = owner->parentItem()) {
+            if (owner->property("uiConsumesAllArrows").toBool())
+                wantsArrow = true;
+            else if (owner->property("uiConsumesVertArrows").toBool() && (qt_key == Qt::Key_Up || qt_key == Qt::Key_Down))
+                wantsArrow = true;
+            else if (owner->property("uiConsumesHorizArrows").toBool() && (qt_key == Qt::Key_Left || qt_key == Qt::Key_Right))
+                wantsArrow = true;
+        }
+        if (qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE")) {
+            qCInfo(chiakiGui) << "UiNav key=" << qt_key << "backend=" << this << "window=" << qw << "cur=" << cur << "wantsArrow=" << wantsArrow;
+            for (QQuickItem *item = cur; item; item = item->parentItem())
+                qCInfo(chiakiGui) << "UiNav focus chain" << item;
+        }
+        if (isArrow && !wantsArrow) {
+            if (navigateFocus(qt_key))
+                return;
+        }
+
+        QKeyEvent press(QEvent::KeyPress, qt_key, Qt::NoModifier);
+        press.setAccepted(false);
+        QGuiApplication::sendEvent(qw, &press);
+        if (qEnvironmentVariableIntValue("CHIAKI_UI_NAV_TRACE"))
+            qCInfo(chiakiGui) << "UiNav delivered accepted=" << press.isAccepted() << "focusAfter=" << qw->activeFocusItem();
+        if (press.isAccepted()) {
+            QKeyEvent release(QEvent::KeyRelease, qt_key, Qt::NoModifier);
+            QGuiApplication::sendEvent(qw, &release);
+            return;
+        }
+        if (isArrow && !wantsArrow && navigateFocus(qt_key))
+            return;
+        if (fallback_qt_key != 0) {
+            QKeyEvent fbPress(QEvent::KeyPress, fallback_qt_key, Qt::NoModifier);
+            QGuiApplication::sendEvent(qw, &fbPress);
+            QKeyEvent fbRelease(QEvent::KeyRelease, fallback_qt_key, Qt::NoModifier);
+            QGuiApplication::sendEvent(qw, &fbRelease);
+        } else {
+            QKeyEvent release(QEvent::KeyRelease, qt_key, Qt::NoModifier);
+            QGuiApplication::sendEvent(qw, &release);
+        }
+    });
+    connect(this, &QmlBackend::sessionChanged, this, [](StreamSession *s) {
+        ControllerManager::GetInstance()->SetUiNavigationEnabled(s == nullptr);
+    });
     connect(settings_qml, &QmlSettings::allowJoystickBackgroundEventsChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
     connect(window, &QmlMainWindow::activeChanged, this, &QmlBackend::setIsAppActive);
     connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setIsAppActive);
@@ -346,8 +407,9 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     updateControllerMappings();
     connect(settings, &Settings::ControllerMappingsUpdated, this, &QmlBackend::updateControllerMappings);
     connect(this, &QmlBackend::controllersChanged, this, &QmlBackend::updateControllerMappings);
-    auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
-    auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
+    // Never auto-connect on startup across any platform
+    auto_connect_mac = {};
+    auto_connect_nickname.clear();
     psn_auto_connect_timer = new QTimer(this);
     psn_auto_connect_timer->setSingleShot(true);
     psn_reconnect_tries = 0;
@@ -446,6 +508,23 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     windows_wake_sleep = new WindowsWakeSleep(this);
     connect(windows_wake_sleep, &WindowsWakeSleep::wokeUp, this, &QmlBackend::resumeFromSleep);
     connect(windows_wake_sleep, &WindowsWakeSleep::sleeping, this, &QmlBackend::goToSleep);
+#endif
+#ifdef Q_OS_WINDOWS
+    webview2_poll_timer = new QTimer(this);
+    webview2_poll_timer->setInterval(100);
+    connect(webview2_poll_timer, &QTimer::timeout, this, [this] {
+        WebView2LoginResult res;
+        if (!webview2_login.poll_result(res))
+            return;
+        webview2_poll_timer->stop();
+        if (res.completed && !res.redirect_url.empty()) {
+            emit webView2LoginUrlCaptured(QString::fromStdString(res.redirect_url), webview2_token_mode);
+        } else if (res.cancelled) {
+            emit webView2LoginCancelled(webview2_token_mode);
+        } else {
+            emit webView2LoginFailed(QString::fromStdString(res.error.empty() ? "WebView2 login failed" : res.error), webview2_token_mode);
+        }
+    });
 #endif
     refreshPsnToken();
 }
@@ -637,14 +716,17 @@ void QmlBackend::profileChanged()
     connect(settings, &Settings::HiddenHostsUpdated, this, &QmlBackend::hiddenHostsChanged);
     connect(settings, &Settings::ManualHostsUpdated, this, &QmlBackend::hostsChanged);
     connect(settings, &Settings::CurrentProfileChanged, this, &QmlBackend::profileChanged);
+    connect(settings, &Settings::PsnAccountsUpdated, this, &QmlBackend::psnAccountsChanged);
+    connect(settings, &Settings::PsnAccountsUpdated, this, &QmlBackend::psnTokenChanged);
     connect(settings, &Settings::ControllerMappingsUpdated, this, &QmlBackend::updateControllerMappings);
     settings_qml->setSettings(settings);
     discovery_manager.SetSettings(settings);
     window->setSettings(settings);
     setDiscoveryEnabled(true);
 
-    auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
-    auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
+    // Never auto-connect on startup across any platform
+    auto_connect_mac = {};
+    auto_connect_nickname.clear();
     psn_reconnect_timer->deleteLater();
     psn_auto_connect_timer->deleteLater();
     psn_auto_connect_timer = new QTimer(this);
@@ -888,7 +970,7 @@ QVariantList QmlBackend::hosts() const
 
 bool QmlBackend::autoConnect() const
 {
-    return auto_connect_mac.GetValue();
+    return false;
 }
 
 void QmlBackend::psnCancel(bool stop_thread)
@@ -1479,13 +1561,14 @@ void QmlBackend::autoRegister()
 void QmlBackend::finishAutoRegister(const ChiakiRegisteredHost &host)
 {
     QString nickname(host.server_nickname);
-    if(!regist_dialog_server.discovery_host.ps5 && regist_dialog_server.discovery_host.host_name != nickname)
+    if(session_info.auto_regist && !regist_dialog_server.discovery_host.ps5 && regist_dialog_server.discovery_host.host_name != nickname)
     {
         emit error(tr("PS4 Console Not Main"), tr("Can't proceed...%1 is not your main PS4 console in PSN").arg(regist_dialog_server.discovery_host.host_name));
         return;
     }
     settings->AddRegisteredHost(host);
-    setConnectState(PsnConnectState::RegistrationFinished);
+    if(session_info.auto_regist)
+        setConnectState(PsnConnectState::RegistrationFinished);
     updatePsnHosts();
 }
 
@@ -1696,6 +1779,74 @@ QUrl QmlBackend::psnLoginUrl() const
     return QUrl(PSNAuth::LOGIN_URL + "duid=" + QString(duid) + "&");
 }
 
+QUrl QmlBackend::psnQrLoginUrl() const
+{
+    size_t duid_size = CHIAKI_DUID_STR_SIZE;
+    char duid[duid_size];
+    chiaki_holepunch_generate_client_device_uid(duid, &duid_size);
+    QString url = QString(
+        "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
+        "?access_type=offline"
+        "&client_id=%1"
+        "&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect"
+        "&response_type=code"
+        "&scope=psn%3Aclientapp%20referenceDataService%3AcountryConfig.read%20pushNotification%3AwebSocket.desktop.connect%20sessionManager%3AremotePlaySession.system.update"
+        "&duid=%2"
+        "&ui=dsb"
+        "&request_locale=zh_CN"
+        "&elements_visibility=showPSSignIn,showSystemVoice"
+        "&disableQRCodeFocus=false"
+        "&useQRPdrLink=true"
+        "&useQRExternalLink=true"
+        "&prompt=login").arg(PSNAuth::CLIENT_ID, QString(duid));
+    return QUrl(url);
+}
+
+bool QmlBackend::openWebView2Login(bool token_mode, bool fresh_session)
+{
+#ifdef Q_OS_WINDOWS
+    webview2_token_mode = token_mode;
+    QString base_dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/webview2_sessions";
+    QDir sessions_dir(base_dir);
+    if (!sessions_dir.exists())
+        sessions_dir.mkpath(".");
+
+    QString data_dir;
+    if (fresh_session) {
+        // Best-effort cleanup of stale login profiles so Sony always presents a fresh QR/login page
+        const auto entries = sessions_dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &name : entries) {
+            QDir old_dir(sessions_dir.filePath(name));
+            old_dir.removeRecursively();
+        }
+        data_dir = sessions_dir.filePath(QString("s_%1").arg(QDateTime::currentMSecsSinceEpoch()));
+    } else {
+        data_dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/webview2";
+    }
+
+    std::string err;
+    if (!webview2_login.start(psnQrLoginUrl().toString().toStdString(), data_dir.toStdString(), err)) {
+        emit webView2LoginFailed(QString::fromStdString(err), token_mode);
+        return false;
+    }
+    webview2_poll_timer->start();
+    return true;
+#else
+    Q_UNUSED(token_mode);
+    Q_UNUSED(fresh_session);
+    return false;
+#endif
+}
+
+void QmlBackend::cancelWebView2Login()
+{
+#ifdef Q_OS_WINDOWS
+    if (webview2_poll_timer)
+        webview2_poll_timer->stop();
+    webview2_login.cancel();
+#endif
+}
+
 bool QmlBackend::handlePsnLoginRedirect(const QUrl &url)
 {
     if (!url.toString().startsWith(QString::fromStdString(PSNAuth::REDIRECT_PAGE)))
@@ -1816,7 +1967,8 @@ QmlBackend::DisplayServer QmlBackend::displayServerAt(int index) const
                 server.psn_host = std::move(psn_host);
                 server.duid = i.key();
                 server.registered = true;
-                server.registered_host = settings->GetNicknameRegisteredHost(server.psn_host.GetName());
+                if (settings->GetNicknameRegisteredHostRegistered(server.psn_host.GetName()))
+                    server.registered_host = settings->GetNicknameRegisteredHost(server.psn_host.GetName());
                 return server;
             }
             j++;
@@ -2550,9 +2702,9 @@ void QmlBackend::initPsnAuth(const QUrl &url, const QJSValue &callback)
     }
     PSNAccountID *psnId = new PSNAccountID(settings, this);
     connect(psnId, &PSNAccountID::AccountIDResponse, this, &QmlBackend::updatePsnHosts);
-    connect(psnId, &PSNAccountID::AccountIDError, this, [cb](const QString &error) {
+    connect(psnId, &PSNAccountID::AccountIDError, this, [cb](const QString &url, const QString &error) {
         if (cb.isCallable())
-            cb.call({error, false, true});
+            cb.call({QString("[E] %1: %2").arg(url, error), false, true});
     });
     connect(psnId, &PSNAccountID::AccountIDResponse, this, [cb]() {
         if (cb.isCallable())
@@ -2581,74 +2733,290 @@ void QmlBackend::refreshAuth()
 
 void QmlBackend::updatePsnHosts()
 {
+    enrichActivePsnProfileIfNeeded();
     if(updating_psn_hosts)
     {
         qCInfo(chiakiGui) << "Already updating psn hosts, skipping...";
         return;
     }
+    updating_psn_hosts = true;
+    emit updatingPsnHostsChanged();
     psn_hosts_future = QtConcurrent::run(&QmlBackend::updatePsnHostsThread, this);
     psn_hosts_watcher.setFuture(psn_hosts_future);
-    updating_psn_hosts = true;
+}
+
+void QmlBackend::enrichActivePsnProfileIfNeeded()
+{
+    if (!settings)
+        return;
+    const QString token = settings->GetPsnAuthToken();
+    const QString active_id = settings->GetActivePsnAccountId();
+    if (token.isEmpty())
+        return;
+
+    bool needs_enrich = false;
+    QString b64_id = settings->GetPsnAccountId();
+    for (const auto &acc : settings->GetPsnAccounts()) {
+        if (acc.account_id == active_id || (!b64_id.isEmpty() && acc.psn_account_id_b64 == b64_id)) {
+            if (acc.online_id.isEmpty())
+                needs_enrich = true;
+            break;
+        }
+    }
+    if (!needs_enrich)
+        return;
+
+    const QString profile_url = QStringLiteral("https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=accountId,onlineId,npId");
+    JsonRequester *requester = new JsonRequester(this);
+    connect(requester, &JsonRequester::requestFinished, this, [this, requester](const QString &, const QJsonDocument &doc) {
+        const QJsonObject root = doc.object();
+        const QJsonObject prof = (root.contains("profile") && root.value("profile").isObject())
+            ? root.value("profile").toObject()
+            : root;
+        const QString online_id = prof.value("onlineId").toString();
+        const QString region = prof.value("region").toString();
+        const QString acc_id = prof.value("accountId").toString();
+        if (!online_id.isEmpty() || !region.isEmpty()) {
+            PsnAccountEntry entry;
+            entry.account_id = !acc_id.isEmpty() ? acc_id : settings->GetActivePsnAccountId();
+            entry.psn_account_id_b64 = settings->GetPsnAccountId();
+            entry.online_id = online_id;
+            entry.region = region;
+            entry.access_token = settings->GetPsnAuthToken();
+            entry.refresh_token = settings->GetPsnRefreshToken();
+            entry.expiry = settings->GetPsnAuthTokenExpiry();
+            settings->UpsertPsnAccount(entry, false);
+        }
+        requester->deleteLater();
+    });
+    connect(requester, &JsonRequester::requestError, requester, &QObject::deleteLater);
+    requester->makeGetRequest(profile_url, JsonRequester::generateBearerAuthHeader(token), "application/json");
 }
 
 void QmlBackend::updatePsnHostsThread()
 {
     QString psn_token = settings->GetPsnAuthToken();
-    if(psn_token.isEmpty())
-        return;
+    QMap<QString, PsnHost> new_hosts;
+    QMap<QString, PsnHost> new_nickname_hosts;
 
-    ChiakiHolepunchDeviceInfo *device_info_ps5 = nullptr;
-    size_t num_devices_ps5 = 0;
-    ChiakiLog backend_log;
-    chiaki_log_init(&backend_log, settings->GetLogLevelMask(), chiaki_log_cb_print, nullptr);
-    for(int i = 0; i < PSN_DEVICES_TRIES; i++)
+    if(!psn_token.isEmpty())
     {
-        ChiakiErrorCode err = chiaki_holepunch_list_devices(psn_token.toUtf8().constData(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5, &device_info_ps5, &num_devices_ps5, &backend_log);
-        if (err != CHIAKI_ERR_SUCCESS)
+        ChiakiHolepunchDeviceInfo *device_info_ps5 = nullptr;
+        size_t num_devices_ps5 = 0;
+        ChiakiLog backend_log;
+        chiaki_log_init(&backend_log, settings->GetLogLevelMask(), chiaki_log_cb_print, nullptr);
+        for(int i = 0; i < PSN_DEVICES_TRIES; i++)
         {
-            if(PSN_DEVICES_TRIES - i > 1)
+            ChiakiErrorCode err = chiaki_holepunch_list_devices(psn_token.toUtf8().constData(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5, &device_info_ps5, &num_devices_ps5, &backend_log);
+            if (err != CHIAKI_ERR_SUCCESS)
             {
-                qCWarning(chiakiGui) << "Failed to get PS5 devices trying again";
-                continue;
+                if(PSN_DEVICES_TRIES - i > 1)
+                {
+                    qCWarning(chiakiGui) << "Failed to get PS5 devices trying again";
+                    continue;
+                }
+                else
+                {
+                    qCWarning(chiakiGui) << "Failed to get PS5 devices after max tries: " << PSN_DEVICES_TRIES;
+                    num_devices_ps5 = 0;
+                }
             }
-            else
-            {
-                qCWarning(chiakiGui) << "Failed to get PS5 devices after max tries: " << PSN_DEVICES_TRIES;
-                num_devices_ps5 = 0;
-            }
+            break;
         }
-        break;
+        for (size_t i = 0; i < num_devices_ps5; i++)
+        {
+            ChiakiHolepunchDeviceInfo dev = device_info_ps5[i];
+            if(!dev.remoteplay_enabled)
+                continue;
+            QByteArray duid_bytes(reinterpret_cast<char*>(dev.device_uid), sizeof(dev.device_uid));
+            QString duid = QString(duid_bytes.toHex());
+            QString name = QString(dev.device_name);
+            bool ps5 = true;
+            PsnHost psn_host(duid, name, ps5);
+            if(!new_nickname_hosts.contains(name))
+                new_nickname_hosts.insert(name, psn_host);
+            if(!new_hosts.contains(duid))
+                new_hosts.insert(duid, psn_host);
+        }
+        if(settings->GetPS4RegisteredHostsRegistered() > 0)
+        {
+            QByteArray duid_bytes(32, 'A');
+            QString duid = QString(duid_bytes.toHex());
+            QString name = QString("Main PS4 Console");
+            bool ps5 = false;
+            PsnHost psn_host(duid, name, ps5);
+            if(!new_nickname_hosts.contains(name))
+                new_nickname_hosts.insert(name, psn_host);
+            if(!new_hosts.contains(duid))
+                new_hosts.insert(duid, psn_host);
+        }
+        if(device_info_ps5)
+            chiaki_holepunch_free_device_list(&device_info_ps5);
     }
-    for (size_t i = 0; i < num_devices_ps5; i++)
-    {
-        ChiakiHolepunchDeviceInfo dev = device_info_ps5[i];
-        // skip devices that don't have remote play enabled
-        if(!dev.remoteplay_enabled)
-            continue;
-        QByteArray duid_bytes(reinterpret_cast<char*>(dev.device_uid), sizeof(dev.device_uid));
-        QString duid = QString(duid_bytes.toHex());
-        QString name = QString(dev.device_name);
-        bool ps5 = true;
-        PsnHost psn_host(duid, name, ps5);
-        if(!psn_nickname_hosts.contains(name))
-            psn_nickname_hosts.insert(name, psn_host);
-	    if(!psn_hosts.contains(duid) && settings->GetNicknameRegisteredHostRegistered(name))
-		    psn_hosts.insert(duid, psn_host);
-    }
-    QByteArray duid_bytes(32, 'A');
-    QString duid = QString(duid_bytes.toHex());
-    QString name = QString("Main PS4 Console");
-    bool ps5 = false;
-    PsnHost psn_host(duid, name, ps5);
-    if(!psn_nickname_hosts.contains(name))
-        psn_nickname_hosts.insert(name, psn_host);
-    if(!psn_hosts.contains(duid) && (settings->GetPS4RegisteredHostsRegistered() > 0))
-        psn_hosts.insert(duid, psn_host);
 
+    QMetaObject::invokeMethod(this, [this, new_hosts, new_nickname_hosts]() {
+        psn_hosts = new_hosts;
+        psn_nickname_hosts = new_nickname_hosts;
+        emit hostsChanged();
+    }, Qt::QueuedConnection);
+    qCInfo(chiakiGui) << "Updated PSN hosts:" << new_hosts.size();
+}
+
+QVariantList QmlBackend::psnAccounts() const
+{
+    QVariantList list;
+    const auto entries = settings->GetPsnAccounts();
+    const QString active_id = settings->GetActivePsnAccountId();
+    const QDateTime now = QDateTime::currentDateTime();
+    for(const auto &e : entries)
+    {
+        QVariantMap m;
+        m["account_id"] = e.account_id;
+        m["psn_account_id_b64"] = e.psn_account_id_b64;
+        m["online_id"] = !e.online_id.isEmpty() ? e.online_id : QString("PSN-%1").arg(e.account_id.right(6));
+        m["region"] = e.region;
+        m["expiry"] = e.expiry;
+        m["has_token"] = !e.access_token.isEmpty();
+        m["is_active"] = (!active_id.isEmpty() && e.account_id == active_id);
+        bool expired = false;
+        if(!e.expiry.isEmpty())
+        {
+            const QDateTime dt = QDateTime::fromString(e.expiry, settings->GetTimeFormat());
+            if(dt.isValid() && now >= dt)
+                expired = true;
+        }
+        m["is_expired"] = expired;
+        list.append(m);
+    }
+    return list;
+}
+
+void QmlBackend::switchPsnAccount(const QString &account_id)
+{
+    if(!settings->SwitchPsnAccount(account_id))
+        return;
+    psn_hosts.clear();
+    psn_nickname_hosts.clear();
     emit hostsChanged();
-    qCInfo(chiakiGui) << "Updated PSN hosts";
-    if(device_info_ps5)
-        chiaki_holepunch_free_device_list(&device_info_ps5);
+    refreshPsnToken();
+}
+
+void QmlBackend::removePsnAccount(const QString &account_id)
+{
+    settings->RemovePsnAccount(account_id);
+    psn_hosts.clear();
+    psn_nickname_hosts.clear();
+    emit hostsChanged();
+    if(!settings->GetPsnAuthToken().isEmpty())
+        refreshPsnToken();
+}
+
+void QmlBackend::refreshPsnHosts()
+{
+    psn_hosts.clear();
+    psn_nickname_hosts.clear();
+    emit hostsChanged();
+    if(settings->GetPsnAuthToken().isEmpty())
+        return;
+    refreshPsnToken();
+}
+
+static void collectFocusableItems(QQuickItem *item, QList<QQuickItem*> &out)
+{
+    if (!item || !item->isVisible() || !item->isEnabled() || item->opacity() <= 0.01)
+        return;
+    if (item->activeFocusOnTab() && item->width() > 0 && item->height() > 0)
+        out.append(item);
+    const auto children = item->childItems();
+    for (QQuickItem *child : children)
+        collectFocusableItems(child, out);
+}
+
+bool QmlBackend::navigateFocus(int qt_key)
+{
+    if (!window || !window->quickWindow() || !window->quickWindow()->contentItem())
+        return false;
+
+    QQuickWindow *qw = window->quickWindow();
+    QList<QQuickItem*> candidates;
+    collectFocusableItems(qw->contentItem(), candidates);
+    if (candidates.isEmpty())
+        return false;
+
+    QQuickItem *cur = qobject_cast<QQuickItem*>(qw->activeFocusItem());
+    if (!cur || !candidates.contains(cur)) {
+        candidates.first()->forceActiveFocus(Qt::TabFocusReason);
+        return true;
+    }
+
+    const QPointF curCenter = cur->mapToScene(QPointF(cur->width() / 2.0, cur->height() / 2.0));
+    QQuickItem *best = nullptr;
+    double bestScore = 1e18;
+
+    for (QQuickItem *cand : candidates) {
+        if (cand == cur)
+            continue;
+        const QPointF candCenter = cand->mapToScene(QPointF(cand->width() / 2.0, cand->height() / 2.0));
+        const double dx = candCenter.x() - curCenter.x();
+        const double dy = candCenter.y() - curCenter.y();
+
+        double primary = 0.0;
+        double secondary = 0.0;
+        bool inDir = false;
+
+        switch (qt_key) {
+        case Qt::Key_Up:
+            if (dy < -6.0) { inDir = true; primary = -dy; secondary = qAbs(dx); }
+            break;
+        case Qt::Key_Down:
+            if (dy > 6.0) { inDir = true; primary = dy; secondary = qAbs(dx); }
+            break;
+        case Qt::Key_Left:
+            if (dx < -6.0) { inDir = true; primary = -dx; secondary = qAbs(dy); }
+            break;
+        case Qt::Key_Right:
+            if (dx > 6.0) { inDir = true; primary = dx; secondary = qAbs(dy); }
+            break;
+        default:
+            return false;
+        }
+        if (!inDir)
+            continue;
+
+        const double score = primary + 2.2 * secondary;
+        if (score < bestScore) {
+            bestScore = score;
+            best = cand;
+        }
+    }
+
+    if (!best)
+        return false;
+
+    best->forceActiveFocus(Qt::TabFocusReason);
+
+    // Ensure target item is scrolled into view inside any ancestor Flickable / ScrollView
+    for (QQuickItem *p = best->parentItem(); p != nullptr; p = p->parentItem()) {
+        if (p->property("contentY").isValid() && p->property("contentHeight").isValid() && p->property("height").isValid()) {
+            const double viewH = p->property("height").toDouble();
+            const double contentH = p->property("contentHeight").toDouble();
+            if (contentH > viewH && viewH > 0) {
+                QQuickItem *contentItem = p->property("contentItem").value<QQuickItem*>();
+                if (contentItem) {
+                    const QPointF pt = best->mapToItem(contentItem, QPointF(0, 0));
+                    double cy = p->property("contentY").toDouble();
+                    const double pad = 24.0;
+                    if (pt.y() < cy + pad)
+                        cy = qMax(0.0, pt.y() - pad);
+                    else if (pt.y() + best->height() > cy + viewH - pad)
+                        cy = qMin(contentH - viewH, pt.y() + best->height() - viewH + pad);
+                    p->setProperty("contentY", cy);
+                }
+            }
+            break;
+        }
+    }
+    return true;
 }
 
 void QmlBackend::refreshPsnToken()

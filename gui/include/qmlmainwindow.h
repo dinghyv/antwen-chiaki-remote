@@ -65,6 +65,7 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(VideoPreset videoPreset READ videoPreset WRITE setVideoPreset NOTIFY videoPresetChanged)
     Q_PROPERTY(bool directStream READ directStream NOTIFY directStreamChanged)
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
+    Q_PROPERTY(bool desktopUIMode READ isDesktopUIMode CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
 
@@ -105,6 +106,8 @@ public:
     QmlMainWindow(Settings *settings,  bool exit_app_on_stream_exit = false);
     QmlMainWindow(const StreamSessionConnectInfo &connect_info);
     ~QmlMainWindow();
+    static void setDesktopUIMode(bool desktop);
+    static bool isDesktopUIMode();
     void updateWindowType(WindowType type);
     void setSettings(Settings *new_settings);
 
@@ -134,6 +137,7 @@ public:
     bool wasMaximized() const { return was_maximized; };
     bool isWindowAdjustable() const { return is_window_adjustable; }
     void setWindowAdjustable(bool adjustable) { is_window_adjustable = adjustable; }
+    QQuickWindow *quickWindow() const { return quick_window; }
 
     void fullscreenTime();
     void normalTime();

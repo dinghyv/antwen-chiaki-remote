@@ -41,8 +41,14 @@ DialogView {
         nativeTokenForm.forceActiveFocus(Qt.TabFocusReason);
         if(Qt.platform.os == "linux" || Qt.platform.os == "osx")
             extBrowserButton.clicked();
+        else if(Qt.platform.os == "windows" && !webView.web)
+        {
+            webView2HintLabel.visible = true;
+            Chiaki.openWebView2Login(true);
+        }
     }
     function close() {
+        Chiaki.cancelWebView2Login();
         if(webView.web)
         {
             dialog.closing = true;
@@ -116,7 +122,7 @@ DialogView {
                         Layout.preferredWidth: 300
                         from: 0
                         to: 100
-                        value: webView.web.loadProgress
+                        value: webView.web ? webView.web.loadProgress : 0
                         Material.roundedScale: Material.SmallScale
                         focusPolicy: Qt.NoFocus
                     }
@@ -285,9 +291,57 @@ DialogView {
                         web.anchors.fill = webView;
                     } catch (error) {
                         console.error('Create webengine view failed with error:' + error);
-                        extBrowserButton.clicked();
+                        if (Qt.platform.os !== "windows")
+                            extBrowserButton.clicked();
                     }
                 }
+
+                ColumnLayout {
+                    id: webView2HintLabel
+                    visible: false
+                    anchors.centerIn: parent
+                    spacing: 16
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("Please sign in via the PS App QR / PSN popup window.\nClosing or completing sign-in will automatically return here.")
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 16
+                        C.Button {
+                            text: qsTr("Reopen WebView2 Sign-In")
+                            onClicked: Chiaki.openWebView2Login(true)
+                        }
+                        C.Button {
+                            text: qsTr("Use External Browser")
+                            onClicked: extBrowserButton.clicked()
+                        }
+                    }
+                }
+            }
+        }
+        Connections {
+            target: Chiaki
+            function onWebView2LoginUrlCaptured(capturedUrl, tokenMode) {
+                if (!tokenMode) return;
+                logDialog.open();
+                Chiaki.initPsnAuth(capturedUrl, function(msg, ok, done) {
+                    if (ok)
+                        Chiaki.settings.remotePlayAsk = false;
+                    if (!done)
+                        logArea.text += msg + "\n";
+                    else {
+                        logArea.text += msg + "\n";
+                        logDialog.standardButtons = Dialog.Close;
+                    }
+                });
+            }
+            function onWebView2LoginFailed(errMsg, tokenMode) {
+                if (!tokenMode) return;
+                nativeErrorLabel.text = errMsg;
+                nativeErrorLabel.visible = true;
+                nativeErrorGrid.visible = true;
             }
         }
         GridLayout {

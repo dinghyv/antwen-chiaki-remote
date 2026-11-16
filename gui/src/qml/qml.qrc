@@ -22,6 +22,29 @@
     <file>ControllerMappingDialog.qml</file>
     <file>AutoConnectView.qml</file>
     <file>PsnView.qml</file>
+    <file>desktop/MainDesktop.qml</file>
+    <file>desktop/DesktopButton.qml</file>
+    <file>desktop/DesktopComboBox.qml</file>
+    <file>desktop/DesktopSpinBox.qml</file>
+    <file>desktop/DesktopSwitch.qml</file>
+    <file>desktop/DesktopHomeView.qml</file>
+    <file>desktop/DesktopSettingsDialog.qml</file>
+    <file>desktop/icons/arrow-left.svg</file>
+    <file>desktop/icons/refresh.svg</file>
+    <file>desktop/icons/plus.svg</file>
+    <file>desktop/icons/settings.svg</file>
+    <file>desktop/icons/play.svg</file>
+    <file>desktop/icons/power.svg</file>
+    <file>desktop/icons/more.svg</file>
+    <file>desktop/icons/gamepad.svg</file>
+    <file>desktop/icons/monitor.svg</file>
+    <file>desktop/icons/volume.svg</file>
+    <file>desktop/icons/globe.svg</file>
+    <file>desktop/icons/user.svg</file>
+    <file>desktop/icons/close.svg</file>
+    <file>desktop/icons/sliders.svg</file>
+    <file>desktop/icons/ps5-logo.svg</file>
+    <file>desktop/icons/ps4-logo.svg</file>
     <file>controls/Button.qml</file>
     <file>controls/CheckBox.qml</file>
     <file>controls/ComboBox.qml</file>
