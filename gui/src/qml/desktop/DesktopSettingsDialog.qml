@@ -122,9 +122,9 @@ Item {
         Layout.fillWidth: true
         implicitWidth: Math.max(460, outerCol.implicitWidth + 32)
         implicitHeight: outerCol.implicitHeight + 32
-        radius: 8
-        color: "#22262e"
-        border.color: "#2f3542"
+        radius: 12
+        color: "#860b1834"
+        border.color: "#294678"
         border.width: 1
 
         ColumnLayout {
@@ -198,24 +198,58 @@ Item {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        color: "#030712"
+    }
+
+    Image {
+        anchors.fill: parent
+        source: "qrc:/desktop/images/main-bg.png"
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        smooth: true
+        opacity: 0.9
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#55040a1c"
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
 
         // ============================================================
-        // Left Category Sidebar (Clean Native Nav)
+        // Left Category Sidebar (PS5 Frosted Nav)
         // ============================================================
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: 204
-            color: "#1c1f26"
+            Layout.preferredWidth: 214
+            color: "#7207132c"
+            clip: true
+
+            Image {
+                anchors.fill: parent
+                source: "qrc:/desktop/images/sidebar-bg.png"
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                smooth: true
+                opacity: 0.85
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#58071128"
+            }
 
             Rectangle {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: 1
-                color: "#2b303a"
+                color: "#2b4678"
             }
 
             ColumnLayout {
@@ -252,14 +286,16 @@ Item {
                         property bool uiConsumesVertArrows: true
                         property bool uiConsumesHorizArrows: true
                         Layout.fillWidth: true
-                        implicitHeight: 38
-                        radius: 6
+                        implicitHeight: 40
+                        radius: 10
                         activeFocusOnTab: true
+                        scale: activeFocus ? 1.02 : (catHover.hovered ? 1.01 : 1.0)
+                        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                         color: settingsRoot.currentTab === index
-                               ? "#262b35"
-                               : (catHover.hovered ? "#22262f" : "transparent")
-                        border.width: activeFocus ? 2 : 0
-                        border.color: "#38bdf8"
+                               ? "#9614366e"
+                               : (catHover.hovered ? "#48142b52" : "transparent")
+                        border.width: activeFocus ? 2 : (settingsRoot.currentTab === index ? 1 : 0)
+                        border.color: activeFocus ? "#bae6fd" : (settingsRoot.currentTab === index ? "#4ca6ff" : "transparent")
 
                         Keys.onReturnPressed: (event) => {
                             settingsRoot.currentTab = index;
@@ -353,7 +389,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: "#181a1f"
+            color: "transparent"
 
             ScrollView {
                 id: settingsScroll
@@ -1014,21 +1050,72 @@ Item {
                                     anchors.margins: 12
                                     spacing: 12
 
+                                    Rectangle {
+                                        implicitWidth: 38
+                                        implicitHeight: 38
+                                        radius: 8
+                                        color: modelData.is_active ? "#0078d4" : "#252c3a"
+
+                                        Image {
+                                            id: settingsAcctAvatar
+                                            anchors.fill: parent
+                                            anchors.margins: 1
+                                            source: modelData.avatar_url || ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            visible: status === Image.Ready
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: settingsAcctAvatar.status !== Image.Ready
+                                            text: (modelData.online_id && modelData.online_id.length > 0)
+                                                  ? modelData.online_id.charAt(0).toUpperCase()
+                                                  : "P"
+                                            font.bold: true
+                                            font.pixelSize: 14
+                                            color: "#ffffff"
+                                        }
+                                    }
+
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 2
 
-                                        Text {
-                                            text: (modelData.online_id || modelData.account_id)
-                                                  + (modelData.region !== "" ? "  [" + modelData.region + "]" : "")
-                                            font.bold: true
-                                            font.pixelSize: 14
-                                            color: "#f8fafc"
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Text {
+                                                text: (modelData.online_id || modelData.account_id)
+                                                      + (modelData.region !== "" ? "  [" + modelData.region + "]" : "")
+                                                font.bold: true
+                                                font.pixelSize: 14
+                                                color: "#f8fafc"
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Image {
+                                                visible: Boolean(modelData.is_plus)
+                                                source: "qrc:/desktop/icons/playstation-plus.svg"
+                                                sourceSize: Qt.size(16, 16)
+                                                Layout.preferredWidth: 16
+                                                Layout.preferredHeight: 16
+                                            }
+
+                                            Text {
+                                                visible: (modelData.online_status || "") !== ""
+                                                text: modelData.online_status === "online" ? "· 在线" : "· 离线"
+                                                font.pixelSize: 11
+                                                color: modelData.online_status === "online" ? "#34d399" : "#9ca3af"
+                                            }
+
+                                            Item { Layout.fillWidth: true }
                                         }
 
                                         Text {
-                                            text: "Account ID: " + modelData.account_id
-                                                  + (modelData.expiry !== "" ? "   ·   Token 有效期至：" + modelData.expiry : "")
+                                            text: "账号 ID：" + modelData.account_id
+                                                  + (modelData.expiry !== "" ? "   ·   凭证有效期至：" + modelData.expiry : "")
                                             font.pixelSize: 11
                                             color: "#94a3b8"
                                             elide: Text.ElideRight

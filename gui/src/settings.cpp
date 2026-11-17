@@ -1149,9 +1149,15 @@ void Settings::LoadPsnAccounts(QSettings *qsettings)
 		e.psn_account_id_b64 = src->value("psn_account_id_b64").toString();
 		e.online_id = src->value("online_id").toString();
 		e.region = src->value("region").toString();
+		e.avatar_url = src->value("avatar_url").toString();
+		e.npsso = src->value("npsso").toString();
 		e.access_token = src->value("access_token").toString();
 		e.refresh_token = src->value("refresh_token").toString();
 		e.expiry = src->value("expiry").toString();
+		e.app_access_token = src->value("app_access_token").toString();
+		e.app_refresh_token = src->value("app_refresh_token").toString();
+		e.app_expiry = src->value("app_expiry").toString();
+		e.is_plus = src->value("is_plus", false).toBool();
 		if(!e.account_id.isEmpty() || !e.psn_account_id_b64.isEmpty() || !e.access_token.isEmpty())
 			psn_accounts.append(e);
 	}
@@ -1201,9 +1207,15 @@ void Settings::SavePsnAccounts(QSettings *qsettings)
 		dst->setValue("psn_account_id_b64", e.psn_account_id_b64);
 		dst->setValue("online_id", e.online_id);
 		dst->setValue("region", e.region);
+		dst->setValue("avatar_url", e.avatar_url);
+		dst->setValue("npsso", e.npsso);
 		dst->setValue("access_token", e.access_token);
 		dst->setValue("refresh_token", e.refresh_token);
 		dst->setValue("expiry", e.expiry);
+		dst->setValue("app_access_token", e.app_access_token);
+		dst->setValue("app_refresh_token", e.app_refresh_token);
+		dst->setValue("app_expiry", e.app_expiry);
+		dst->setValue("is_plus", e.is_plus);
 	}
 	dst->endArray();
 	dst->setValue("settings/active_psn_account_id", active_psn_account_id);
@@ -1241,12 +1253,24 @@ void Settings::UpsertPsnAccount(const PsnAccountEntry &entry, bool activate)
 			dst.online_id = incoming.online_id;
 		if(!incoming.region.isEmpty())
 			dst.region = incoming.region;
+		if(!incoming.avatar_url.isEmpty())
+			dst.avatar_url = incoming.avatar_url;
+		if(!incoming.npsso.isEmpty())
+			dst.npsso = incoming.npsso;
 		if(!incoming.access_token.isEmpty())
 			dst.access_token = incoming.access_token;
 		if(!incoming.refresh_token.isEmpty())
 			dst.refresh_token = incoming.refresh_token;
 		if(!incoming.expiry.isEmpty())
 			dst.expiry = incoming.expiry;
+		if(!incoming.app_access_token.isEmpty())
+			dst.app_access_token = incoming.app_access_token;
+		if(!incoming.app_refresh_token.isEmpty())
+			dst.app_refresh_token = incoming.app_refresh_token;
+		if(!incoming.app_expiry.isEmpty())
+			dst.app_expiry = incoming.app_expiry;
+		if(incoming.is_plus)
+			dst.is_plus = true;
 		incoming = dst;
 	}
 	else
@@ -1375,6 +1399,75 @@ void Settings::UpdateActivePsnTokens(const QString &access_token, const QString 
 	SavePsnAccounts();
 	settings.sync();
 	emit PsnAccountsUpdated();
+}
+
+PsnAccountEntry Settings::GetActivePsnAccountEntry() const
+{
+	for(const auto &e : psn_accounts)
+	{
+		if(!active_psn_account_id.isEmpty() && e.account_id == active_psn_account_id)
+			return e;
+	}
+	if(!psn_accounts.isEmpty())
+		return psn_accounts.first();
+	return {};
+}
+
+void Settings::UpdatePsnAccountAppData(const QString &account_id,
+	const QString &avatar_url,
+	const QString &npsso,
+	const QString &app_access_token,
+	const QString &app_refresh_token,
+	const QString &app_expiry)
+{
+	const QString cur_b64 = GetPsnAccountId();
+	bool changed = false;
+	for(auto &e : psn_accounts)
+	{
+		if((!account_id.isEmpty() && (e.account_id == account_id || e.psn_account_id_b64 == account_id)) ||
+			(account_id.isEmpty() && ((!active_psn_account_id.isEmpty() && e.account_id == active_psn_account_id) ||
+			(!cur_b64.isEmpty() && e.psn_account_id_b64 == cur_b64))))
+		{
+			if(!avatar_url.isEmpty() && e.avatar_url != avatar_url) { e.avatar_url = avatar_url; changed = true; }
+			if(!npsso.isEmpty() && e.npsso != npsso) { e.npsso = npsso; changed = true; }
+			if(!app_access_token.isEmpty() && e.app_access_token != app_access_token) { e.app_access_token = app_access_token; changed = true; }
+			if(!app_refresh_token.isEmpty() && e.app_refresh_token != app_refresh_token) { e.app_refresh_token = app_refresh_token; changed = true; }
+			if(!app_expiry.isEmpty() && e.app_expiry != app_expiry) { e.app_expiry = app_expiry; changed = true; }
+			break;
+		}
+	}
+	if(changed)
+	{
+		SavePsnAccounts();
+		settings.sync();
+		emit PsnAccountsUpdated();
+	}
+}
+
+void Settings::UpdatePsnAccountPlusStatus(const QString &account_id, bool is_plus)
+{
+	const QString cur_b64 = GetPsnAccountId();
+	bool changed = false;
+	for(auto &e : psn_accounts)
+	{
+		if((!account_id.isEmpty() && (e.account_id == account_id || e.psn_account_id_b64 == account_id)) ||
+			(account_id.isEmpty() && ((!active_psn_account_id.isEmpty() && e.account_id == active_psn_account_id) ||
+			(!cur_b64.isEmpty() && e.psn_account_id_b64 == cur_b64))))
+		{
+			if(e.is_plus != is_plus)
+			{
+				e.is_plus = is_plus;
+				changed = true;
+			}
+			break;
+		}
+	}
+	if(changed)
+	{
+		SavePsnAccounts();
+		settings.sync();
+		emit PsnAccountsUpdated();
+	}
 }
 
 ChiakiConnectVideoProfile Settings::GetVideoProfileLocalPS4()

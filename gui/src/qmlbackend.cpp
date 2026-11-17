@@ -23,6 +23,9 @@
 #endif
 #include <QWebEngineCookieStore>
 #endif
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUrlQuery>
 #include <QMetaObject>
 #include <QtGlobal>
@@ -518,6 +521,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             return;
         webview2_poll_timer->stop();
         if (res.completed && !res.redirect_url.empty()) {
+            pending_webview2_npsso = QString::fromStdString(res.npsso).trimmed();
             emit webView2LoginUrlCaptured(QString::fromStdString(res.redirect_url), webview2_token_mode);
         } else if (res.cancelled) {
             emit webView2LoginCancelled(webview2_token_mode);
@@ -526,7 +530,10 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
         }
     });
 #endif
+    setupPsnApiClient();
     refreshPsnToken();
+    refreshPsnPlayHistory(false);
+    refreshPsnFriends(false);
 }
 
 bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer)
@@ -1862,8 +1869,10 @@ bool QmlBackend::handlePsnLoginRedirect(const QUrl &url)
         return false;
     }
     PSNAccountID *psnId = new PSNAccountID(settings, this);
-    connect(psnId, &PSNAccountID::AccountIDResponse, this, [this, psnId](const QString &accountId) {
+    connect(psnId, &PSNAccountID::AccountIDResponse, this, [this](const QString &accountId) {
         emit psnLoginAccountIdDone(accountId);
+        refreshPsnPlayHistory(true);
+        refreshPsnFriends(true);
     });
     connect(psnId, &PSNAccountID::AccountIDResponse, this, &QmlBackend::updatePsnHosts);
     connect(psnId, &PSNAccountID::AccountIDError, [this](const QString &error) {
@@ -1871,7 +1880,9 @@ bool QmlBackend::handlePsnLoginRedirect(const QUrl &url)
         emit psnLoginAccountIdError(error);
     });
     connect(psnId, &PSNAccountID::Finished, psnId, &QObject::deleteLater);
-    psnId->GetPsnAccountId(code);
+    const QString npsso = pending_webview2_npsso;
+    pending_webview2_npsso.clear();
+    psnId->GetPsnAccountId(code, npsso);
     emit psnTokenChanged();
     return true;
 }
@@ -2755,10 +2766,12 @@ void QmlBackend::enrichActivePsnProfileIfNeeded()
         return;
 
     bool needs_enrich = false;
+    QString target_acc_id = active_id;
     QString b64_id = settings->GetPsnAccountId();
     for (const auto &acc : settings->GetPsnAccounts()) {
         if (acc.account_id == active_id || (!b64_id.isEmpty() && acc.psn_account_id_b64 == b64_id)) {
-            if (acc.online_id.isEmpty())
+            target_acc_id = acc.account_id;
+            if (acc.online_id.isEmpty() || acc.avatar_url.isEmpty() || !psn_presence_cache.contains(acc.account_id))
                 needs_enrich = true;
             break;
         }
@@ -2766,26 +2779,68 @@ void QmlBackend::enrichActivePsnProfileIfNeeded()
     if (!needs_enrich)
         return;
 
-    const QString profile_url = QStringLiteral("https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=accountId,onlineId,npId");
+    const QString profile_url = QStringLiteral("https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=accountId,onlineId,npId,avatarUrls,plus,primaryOnlineStatus,presences(@titleInfo)");
     JsonRequester *requester = new JsonRequester(this);
-    connect(requester, &JsonRequester::requestFinished, this, [this, requester](const QString &, const QJsonDocument &doc) {
+    connect(requester, &JsonRequester::requestFinished, this, [this, requester, target_acc_id](const QString &, const QJsonDocument &doc) {
         const QJsonObject root = doc.object();
         const QJsonObject prof = (root.contains("profile") && root.value("profile").isObject())
             ? root.value("profile").toObject()
             : root;
         const QString online_id = prof.value("onlineId").toString();
         const QString region = prof.value("region").toString();
-        const QString acc_id = prof.value("accountId").toString();
-        if (!online_id.isEmpty() || !region.isEmpty()) {
+        const QString acc_id = !prof.value("accountId").toString().isEmpty()
+            ? prof.value("accountId").toString()
+            : (!target_acc_id.isEmpty() ? target_acc_id : settings->GetActivePsnAccountId());
+        QString avatar_url;
+        int best_rank = -1;
+        const QJsonArray arr = prof.contains("avatarUrls") ? prof.value("avatarUrls").toArray() : prof.value("avatars").toArray();
+        for (const QJsonValue &v : arr) {
+            if (!v.isObject()) continue;
+            const QJsonObject ao = v.toObject();
+            QString u = ao.value("avatarUrl").toString();
+            if (u.isEmpty()) u = ao.value("url").toString();
+            if (u.isEmpty()) continue;
+            const QString sz = ao.value("size").toString().toLower();
+            int r = (sz == "xl") ? 4 : (sz == "l" ? 3 : (sz == "m" ? 2 : (sz == "s" ? 1 : 0)));
+            if (r >= best_rank) {
+                best_rank = r;
+                avatar_url = u;
+            }
+        }
+        if (!online_id.isEmpty() || !region.isEmpty() || !avatar_url.isEmpty()) {
             PsnAccountEntry entry;
-            entry.account_id = !acc_id.isEmpty() ? acc_id : settings->GetActivePsnAccountId();
+            entry.account_id = acc_id;
             entry.psn_account_id_b64 = settings->GetPsnAccountId();
             entry.online_id = online_id;
             entry.region = region;
+            entry.avatar_url = avatar_url;
             entry.access_token = settings->GetPsnAuthToken();
             entry.refresh_token = settings->GetPsnRefreshToken();
             entry.expiry = settings->GetPsnAuthTokenExpiry();
             settings->UpsertPsnAccount(entry, false);
+        }
+        if (!acc_id.isEmpty() && (prof.contains("plus") || prof.contains("isPlus"))) {
+            const bool isPlus = prof.contains("plus")
+                ? (prof.value("plus").toInt(0) > 0 || prof.value("plus").toBool(false))
+                : prof.value("isPlus").toBool(false);
+            settings->UpdatePsnAccountPlusStatus(acc_id, isPlus);
+        }
+        if (!acc_id.isEmpty()) {
+            const QString onlineStatus = prof.value("primaryOnlineStatus").toString().toLower();
+            QString playingGame;
+            const QJsonArray pres = prof.value("presences").toArray();
+            for (const QJsonValue &pv : pres) {
+                if (!pv.isObject()) continue;
+                const QString tn = pv.toObject().value("titleInfo").toObject().value("name").toString();
+                if (!tn.isEmpty()) {
+                    playingGame = tn;
+                    break;
+                }
+            }
+            if (!onlineStatus.isEmpty() || !playingGame.isEmpty()) {
+                psn_presence_cache.insert(acc_id, qMakePair(onlineStatus, playingGame));
+                emit psnAccountsChanged();
+            }
         }
         requester->deleteLater();
     });
@@ -2875,8 +2930,14 @@ QVariantList QmlBackend::psnAccounts() const
         m["psn_account_id_b64"] = e.psn_account_id_b64;
         m["online_id"] = !e.online_id.isEmpty() ? e.online_id : QString("PSN-%1").arg(e.account_id.right(6));
         m["region"] = e.region;
+        m["avatar_url"] = e.avatar_url;
+        m["is_plus"] = e.is_plus;
+        const auto pres = psn_presence_cache.value(e.account_id);
+        m["online_status"] = pres.first;
+        m["playing_game"] = pres.second;
         m["expiry"] = e.expiry;
         m["has_token"] = !e.access_token.isEmpty();
+        m["has_app_auth"] = (!e.app_access_token.isEmpty() || !e.app_refresh_token.isEmpty() || !e.npsso.isEmpty());
         m["is_active"] = (!active_id.isEmpty() && e.account_id == active_id);
         bool expired = false;
         if(!e.expiry.isEmpty())
@@ -2897,18 +2958,38 @@ void QmlBackend::switchPsnAccount(const QString &account_id)
         return;
     psn_hosts.clear();
     psn_nickname_hosts.clear();
+    psn_join_in_progress = false;
+    psn_join_status_message.clear();
+    psn_join_status_error = false;
+    psn_pending_join_request.clear();
     emit hostsChanged();
+    emit psnCanClientsChanged();
+    emit psnJoinStateChanged();
     refreshPsnToken();
+    refreshPsnPlayHistory(false);
+    refreshPsnFriends(false);
 }
 
 void QmlBackend::removePsnAccount(const QString &account_id)
 {
+    psn_history_cache.remove(account_id);
+    psn_summary_cache.remove(account_id);
+    psn_friends_cache.remove(account_id);
+    psn_can_clients_cache.remove(account_id);
+    psn_join_in_progress = false;
+    psn_join_status_message.clear();
+    psn_join_status_error = false;
+    psn_pending_join_request.clear();
     settings->RemovePsnAccount(account_id);
     psn_hosts.clear();
     psn_nickname_hosts.clear();
     emit hostsChanged();
+    emit psnCanClientsChanged();
+    emit psnJoinStateChanged();
     if(!settings->GetPsnAuthToken().isEmpty())
         refreshPsnToken();
+    refreshPsnPlayHistory(false);
+    refreshPsnFriends(false);
 }
 
 void QmlBackend::refreshPsnHosts()
@@ -3032,6 +3113,780 @@ void QmlBackend::refreshPsnToken()
         refreshAuth();
     else
         updatePsnHosts();
+}
+
+static QString normalizeFriendGameKey(const QString &name)
+{
+    QString s = name.toLower().trimmed();
+    s.remove(QRegularExpression(QStringLiteral("[\\s\\-_:：·•™®©\\(\\)（）]+")));
+    return s;
+}
+
+static bool fillFriendGameIconsFromHistory(QVariantList &friendsList, const QVariantList &historyList)
+{
+    if (friendsList.isEmpty() || historyList.isEmpty())
+        return false;
+    QHash<QString, QString> iconByTitleId;
+    QHash<QString, QString> iconByNormName;
+    for (const QVariant &hv : historyList) {
+        const QVariantMap gm = hv.toMap();
+        const QString img = gm.value("imageUrl").toString();
+        if (img.isEmpty())
+            continue;
+        const QString tid = gm.value("titleId").toString();
+        if (!tid.isEmpty() && !iconByTitleId.contains(tid))
+            iconByTitleId.insert(tid, img);
+        const QString nk = normalizeFriendGameKey(gm.value("name").toString());
+        if (!nk.isEmpty() && !iconByNormName.contains(nk))
+            iconByNormName.insert(nk, img);
+    }
+    bool changed = false;
+    for (int i = 0; i < friendsList.size(); ++i) {
+        QVariantMap fm = friendsList.at(i).toMap();
+        if (!fm.value("gameIconUrl").toString().isEmpty())
+            continue;
+        const QString tid = fm.value("gameTitleId").toString();
+        QString matched = !tid.isEmpty() ? iconByTitleId.value(tid) : QString();
+        if (matched.isEmpty()) {
+            const QString nk = normalizeFriendGameKey(fm.value("playingGame").toString());
+            if (!nk.isEmpty())
+                matched = iconByNormName.value(nk);
+        }
+        if (!matched.isEmpty()) {
+            fm["gameIconUrl"] = matched;
+            friendsList[i] = fm;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+static QString selectBestCanDuid(const QVariantList &clients, const QMap<QString, PsnHost> &psnHosts, const QString &gameTitleId)
+{
+    QString ps5Fallback;
+    QString anyFallback;
+    for (const QVariant &cv : clients) {
+        const QVariantMap cm = cv.toMap();
+        const QString duid = cm.value("duid").toString();
+        if (duid.isEmpty())
+            continue;
+        if (anyFallback.isEmpty())
+            anyFallback = duid;
+        if (cm.value("platform").toString() == QLatin1String("PS5")) {
+            if (!gameTitleId.isEmpty() && cm.value("installedTitleIds").toStringList().contains(gameTitleId))
+                return duid;
+            if (ps5Fallback.isEmpty())
+                ps5Fallback = duid;
+        }
+    }
+    if (!ps5Fallback.isEmpty())
+        return ps5Fallback;
+    if (!anyFallback.isEmpty())
+        return anyFallback;
+    // Fallback to discovered PSN cloud host DUID (PS5 preferred)
+    for (auto it = psnHosts.constBegin(); it != psnHosts.constEnd(); ++it) {
+        if (it.value().IsPS5() && !it.key().isEmpty())
+            return it.key();
+    }
+    if (!psnHosts.isEmpty())
+        return psnHosts.constBegin().key();
+    return {};
+}
+
+void QmlBackend::setupPsnApiClient()
+{
+    if (psn_api)
+        return;
+    psn_api = new PsnApiClient(this);
+
+    connect(psn_api, &PsnApiClient::userStatusReady, this,
+            [this](const QString &accountId,
+                   const QString &onlineId,
+                   const QString &avatarUrl,
+                   bool hasPlusInfo,
+                   bool isPlus,
+                   const QString &onlineStatus,
+                   const QString &playingGame) {
+        if (!settings)
+            return;
+        if (!avatarUrl.isEmpty())
+            settings->UpdatePsnAccountAppData(accountId, avatarUrl, QString(), QString(), QString(), QString());
+        if (hasPlusInfo)
+            settings->UpdatePsnAccountPlusStatus(accountId, isPlus);
+        if (!onlineId.isEmpty()) {
+            const PsnAccountEntry cur = settings->GetActivePsnAccountEntry();
+            if (cur.account_id == accountId && cur.online_id.isEmpty()) {
+                PsnAccountEntry patched = cur;
+                patched.online_id = onlineId;
+                patched.avatar_url = !avatarUrl.isEmpty() ? avatarUrl : cur.avatar_url;
+                settings->UpsertPsnAccount(patched, false);
+            }
+        }
+        if (!onlineStatus.isEmpty() || !playingGame.isEmpty()) {
+            psn_presence_cache.insert(accountId, qMakePair(onlineStatus, playingGame));
+            emit psnAccountsChanged();
+        }
+    });
+
+    connect(psn_api, &PsnApiClient::appTokensReady, this,
+            [this](const QString &accountId, const QString &accessToken, const QString &refreshToken, const QString &expiryStr) {
+        app_token_in_flight = false;
+        if (!settings)
+            return;
+        settings->UpdatePsnAccountAppData(accountId, QString(), QString(), accessToken, refreshToken, expiryStr);
+        const PsnAccountEntry active = settings->GetActivePsnAccountEntry();
+        if (active.account_id != accountId && !accountId.isEmpty())
+            return;
+        psn_history_needs_auth = false;
+        psn_history_error.clear();
+        psn_friends_needs_auth = false;
+        psn_friends_error.clear();
+        psn_api->fetchUserProfileAndPresence(active.account_id, accessToken);
+
+        if (psn_detail_pending_auth && !psn_pending_detail_game.isEmpty()) {
+            psn_detail_pending_auth = false;
+            const QVariantMap pendingGame = psn_pending_detail_game;
+            psn_pending_detail_game.clear();
+            psn_api->fetchTitleTrophies(active.account_id,
+                                        accessToken,
+                                        pendingGame.value("npCommunicationId").toString(),
+                                        pendingGame.value("npServiceName").toString(),
+                                        pendingGame.value("titleId").toString());
+        }
+        if (psn_friends_pending_auth) {
+            psn_friends_pending_auth = false;
+            psn_api->fetchFriendsAndPresences(active.account_id, accessToken);
+        }
+        if (psn_history_pending_auth) {
+            psn_history_pending_auth = false;
+            psn_api->fetchUserPlayHistoryAndTrophies(active.account_id, accessToken);
+        }
+        if (!psn_can_clients_cache.contains(active.account_id))
+            psn_api->fetchCanClients(active.account_id, accessToken);
+        if (!psn_pending_join_request.isEmpty() && psn_pending_join_request.value("accountId").toString() == active.account_id) {
+            const QVariantMap req = psn_pending_join_request;
+            if (!req.value("waitingClients").toBool()) {
+                const QString duid = selectBestCanDuid(psn_can_clients_cache.value(active.account_id),
+                                                       psn_hosts,
+                                                       req.value("gameTitleId").toString());
+                if (!duid.isEmpty()) {
+                    psn_pending_join_request.clear();
+                    psn_api->sendJoinGameCommand(active.account_id,
+                                                 accessToken,
+                                                 duid,
+                                                 req.value("gameIntent"),
+                                                 req.value("friendName").toString(),
+                                                 req.value("playingGame").toString(),
+                                                 req.value("autoStream").toBool());
+                } else {
+                    psn_pending_join_request["waitingClients"] = true;
+                    psn_api->fetchCanClients(active.account_id, accessToken);
+                }
+            }
+        }
+        emit psnHistoryChanged();
+        emit psnFriendsChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::appAuthError, this,
+            [this](const QString &accountId, const QString &err, bool unauthorized) {
+        app_token_in_flight = false;
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+        // If refresh_token failed once and we still have npsso, fall back to npsso once
+        if (unauthorized && !psn_history_retry_auth && !acc.npsso.isEmpty() && !acc.app_refresh_token.isEmpty()) {
+            psn_history_retry_auth = true;
+            app_token_in_flight = true;
+            psn_api->exchangeNpssoForAppTokens(acc.account_id, acc.npsso);
+            return;
+        }
+        if (!psn_pending_join_request.isEmpty() && psn_pending_join_request.value("accountId").toString() == accountId) {
+            psn_pending_join_request.clear();
+            psn_join_in_progress = false;
+            psn_join_status_error = true;
+            psn_join_status_message = !err.isEmpty() ? err : QStringLiteral("账号授权已失效，无法发送加入指令");
+            emit psnJoinStateChanged();
+        }
+        if (psn_history_pending_auth) {
+            psn_history_pending_auth = false;
+            psn_history_loading = false;
+            psn_history_needs_auth = unauthorized;
+            psn_history_error = err;
+            emit psnHistoryChanged();
+        }
+        if (psn_detail_pending_auth) {
+            psn_detail_pending_auth = false;
+            psn_title_trophy_loading = false;
+            psn_title_trophy_error = err;
+            emit psnTrophyDetailChanged();
+        }
+        if (psn_friends_pending_auth) {
+            psn_friends_pending_auth = false;
+            psn_friends_loading = false;
+            psn_friends_needs_auth = unauthorized;
+            psn_friends_error = err;
+            emit psnFriendsChanged();
+        }
+    });
+
+    connect(psn_api, &PsnApiClient::playHistoryReady, this,
+            [this](const QString &accountId, const QVariantMap &trophySummary, const QVariantList &games) {
+        psn_history_cache.insert(accountId, games);
+        if (!trophySummary.isEmpty())
+            psn_summary_cache.insert(accountId, trophySummary);
+        bool updatedFriendsIcons = false;
+        if (psn_friends_cache.contains(accountId)) {
+            auto fpair = psn_friends_cache.value(accountId);
+            if (fillFriendGameIconsFromHistory(fpair.first, games)) {
+                psn_friends_cache.insert(accountId, fpair);
+                updatedFriendsIcons = true;
+            }
+        }
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        psn_history_loading = false;
+        psn_history_needs_auth = false;
+        psn_history_retry_auth = false;
+        psn_history_error.clear();
+        emit psnHistoryChanged();
+        if (updatedFriendsIcons)
+            emit psnFriendsChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::playHistoryError, this,
+            [this](const QString &accountId, const QString &err, bool unauthorized) {
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+        if (unauthorized && !psn_history_retry_auth) {
+            psn_history_retry_auth = true;
+            psn_history_pending_auth = true;
+            if (!app_token_in_flight) {
+                if (!acc.app_refresh_token.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->refreshAppTokens(acc.account_id, acc.app_refresh_token);
+                    return;
+                }
+                if (!acc.npsso.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->exchangeNpssoForAppTokens(acc.account_id, acc.npsso);
+                    return;
+                }
+            }
+            return;
+        }
+        psn_history_loading = false;
+        psn_history_needs_auth = unauthorized;
+        psn_history_error = err;
+        emit psnHistoryChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::titleTrophiesReady, this,
+            [this](const QString &accountId, const QString &npCommunicationId, const QVariantList &groups, const QVariantList &trophies) {
+        if (!npCommunicationId.isEmpty()) {
+            const QString cacheKey = QStringLiteral("%1|%2").arg(accountId, npCommunicationId);
+            psn_trophy_detail_cache.insert(cacheKey, qMakePair(groups, trophies));
+        }
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        if (!npCommunicationId.isEmpty() && psn_selected_game.value("npCommunicationId").toString().isEmpty())
+            psn_selected_game["npCommunicationId"] = npCommunicationId;
+        psn_title_trophy_groups = groups;
+        psn_title_trophies = trophies;
+        psn_title_trophy_loading = false;
+        psn_title_trophy_error.clear();
+        emit psnTrophyDetailChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::titleTrophiesError, this,
+            [this](const QString &accountId, const QString &err, bool unauthorized) {
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+        if (unauthorized && !psn_history_retry_auth && !psn_selected_game.isEmpty()) {
+            psn_history_retry_auth = true;
+            psn_detail_pending_auth = true;
+            psn_pending_detail_game = psn_selected_game;
+            if (!app_token_in_flight) {
+                if (!acc.app_refresh_token.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->refreshAppTokens(acc.account_id, acc.app_refresh_token);
+                    return;
+                }
+                if (!acc.npsso.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->exchangeNpssoForAppTokens(acc.account_id, acc.npsso);
+                    return;
+                }
+            }
+            return;
+        }
+        psn_title_trophy_loading = false;
+        psn_title_trophy_error = err;
+        emit psnTrophyDetailChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::friendsReady, this,
+            [this](const QString &accountId, const QVariantList &friends, int onlineCount) {
+        QVariantList enrichedFriends = friends;
+        if (psn_history_cache.contains(accountId))
+            fillFriendGameIconsFromHistory(enrichedFriends, psn_history_cache.value(accountId));
+        psn_friends_cache.insert(accountId, qMakePair(enrichedFriends, onlineCount));
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        psn_friends_loading = false;
+        psn_friends_needs_auth = false;
+        psn_history_retry_auth = false;
+        psn_friends_error.clear();
+        emit psnFriendsChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::friendsError, this,
+            [this](const QString &accountId, const QString &err, bool unauthorized) {
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+        if (unauthorized && !psn_history_retry_auth) {
+            psn_history_retry_auth = true;
+            psn_friends_pending_auth = true;
+            if (!app_token_in_flight) {
+                if (!acc.app_refresh_token.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->refreshAppTokens(acc.account_id, acc.app_refresh_token);
+                    return;
+                }
+                if (!acc.npsso.isEmpty()) {
+                    app_token_in_flight = true;
+                    psn_api->exchangeNpssoForAppTokens(acc.account_id, acc.npsso);
+                    return;
+                }
+            }
+            return;
+        }
+        psn_friends_loading = false;
+        psn_friends_needs_auth = unauthorized;
+        psn_friends_error = err;
+        emit psnFriendsChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::canClientsReady, this,
+            [this](const QString &accountId, const QVariantList &clients) {
+        psn_can_clients_cache.insert(accountId, clients);
+        const bool isActive = (settings && settings->GetActivePsnAccountId() == accountId);
+        if (isActive)
+            emit psnCanClientsChanged();
+        if (!isActive || psn_pending_join_request.isEmpty() || psn_pending_join_request.value("accountId").toString() != accountId)
+            return;
+        if (!psn_pending_join_request.value("waitingClients").toBool())
+            return;
+        const QVariantMap req = psn_pending_join_request;
+        psn_pending_join_request.clear();
+        const QString duid = selectBestCanDuid(clients, psn_hosts, req.value("gameTitleId").toString());
+        const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+        psn_api->sendJoinGameCommand(accountId,
+                                     acc.app_access_token,
+                                     duid,
+                                     req.value("gameIntent"),
+                                     req.value("friendName").toString(),
+                                     req.value("playingGame").toString(),
+                                     req.value("autoStream").toBool());
+    });
+
+    connect(psn_api, &PsnApiClient::joinGameCommandFinished, this,
+            [this](const QString &accountId,
+                   const QString &friendName,
+                   const QString &playingGame,
+                   bool ok,
+                   const QString &err,
+                   bool autoStream,
+                   const QString &targetDuid) {
+        if (!settings || settings->GetActivePsnAccountId() != accountId)
+            return;
+        psn_join_in_progress = false;
+        if (ok) {
+            psn_join_status_error = false;
+            const QString gameLabel = !playingGame.isEmpty() ? playingGame : QStringLiteral("游戏对局");
+            if (autoStream) {
+                psn_join_status_message = QStringLiteral("已通知 PS5 加入 %1 的《%2》，正在连接串流...").arg(friendName, gameLabel);
+            } else {
+                psn_join_status_message = QStringLiteral("已向 PS5 发送加入 %1 的《%2》对局指令").arg(friendName, gameLabel);
+            }
+            emit psnJoinStateChanged();
+            if (autoStream) {
+                const QVariantList hostList = hosts();
+                int bestIdx = -1;
+                int bestScore = -1;
+                QString bestName;
+                for (int i = 0; i < hostList.size(); ++i) {
+                    const QVariantMap hm = hostList.at(i).toMap();
+                    if (!hm.value("registered").toBool() || !hm.value("display").toBool())
+                        continue;
+                    int score = 1;
+                    if (hm.value("ps5").toBool())
+                        score += 2;
+                    if (hm.value("discovered").toBool())
+                        score += 1;
+                    if (!targetDuid.isEmpty() && hm.value("duid").toString().compare(targetDuid, Qt::CaseInsensitive) == 0)
+                        score += 10;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestIdx = i;
+                        bestName = hm.value("name").toString();
+                    }
+                }
+                if (bestIdx >= 0) {
+                    QTimer::singleShot(1200, this, [this, bestIdx, bestName]() {
+                        connectToHost(bestIdx, bestName);
+                    });
+                } else {
+                    psn_join_status_message = QStringLiteral("已通知 PS5 加入《%1》，但未找到已注册的可串流主机").arg(gameLabel);
+                    emit psnJoinStateChanged();
+                }
+            }
+            return;
+        }
+        psn_join_status_error = true;
+        psn_join_status_message = !err.isEmpty() ? err : QStringLiteral("发送加入游戏指令失败");
+        emit psnJoinStateChanged();
+    });
+}
+
+QVariantList QmlBackend::psnPlayHistory() const
+{
+    if (!settings)
+        return {};
+    const QString aid = settings->GetActivePsnAccountId();
+    return aid.isEmpty() ? QVariantList{} : psn_history_cache.value(aid);
+}
+
+QVariantMap QmlBackend::psnTrophySummary() const
+{
+    if (!settings)
+        return {};
+    const QString aid = settings->GetActivePsnAccountId();
+    return aid.isEmpty() ? QVariantMap{} : psn_summary_cache.value(aid);
+}
+
+QVariantList QmlBackend::psnFriends() const
+{
+    if (!settings)
+        return {};
+    const QString aid = settings->GetActivePsnAccountId();
+    return aid.isEmpty() ? QVariantList{} : psn_friends_cache.value(aid).first;
+}
+
+int QmlBackend::psnFriendsOnlineCount() const
+{
+    if (!settings)
+        return 0;
+    const QString aid = settings->GetActivePsnAccountId();
+    return aid.isEmpty() ? 0 : psn_friends_cache.value(aid).second;
+}
+
+QVariantList QmlBackend::psnCanClients() const
+{
+    if (!settings)
+        return {};
+    const QString aid = settings->GetActivePsnAccountId();
+    return aid.isEmpty() ? QVariantList{} : psn_can_clients_cache.value(aid);
+}
+
+void QmlBackend::ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode)
+{
+    if (!psn_api)
+        return;
+    const QDateTime now = QDateTime::currentDateTime().addSecs(60);
+    const QDateTime appExp = QDateTime::fromString(acc.app_expiry, Qt::ISODate);
+    const bool hasValidAppToken = !acc.app_access_token.isEmpty() && (!appExp.isValid() || now < appExp);
+
+    if (hasValidAppToken) {
+        psn_api->fetchUserProfileAndPresence(acc.account_id, acc.app_access_token);
+        if (!psn_can_clients_cache.contains(acc.account_id))
+            psn_api->fetchCanClients(acc.account_id, acc.app_access_token);
+        if (targetMode == 1) {
+            psn_api->fetchTitleTrophies(acc.account_id,
+                                        acc.app_access_token,
+                                        psn_pending_detail_game.value("npCommunicationId").toString(),
+                                        psn_pending_detail_game.value("npServiceName").toString(),
+                                        psn_pending_detail_game.value("titleId").toString());
+            psn_pending_detail_game.clear();
+        } else if (targetMode == 2) {
+            psn_api->fetchFriendsAndPresences(acc.account_id, acc.app_access_token);
+        } else if (targetMode == 3) {
+            const QVariantMap req = psn_pending_join_request;
+            const QString duid = selectBestCanDuid(psn_can_clients_cache.value(acc.account_id),
+                                                   psn_hosts,
+                                                   req.value("gameTitleId").toString());
+            if (!duid.isEmpty()) {
+                psn_pending_join_request.clear();
+                psn_api->sendJoinGameCommand(acc.account_id,
+                                             acc.app_access_token,
+                                             duid,
+                                             req.value("gameIntent"),
+                                             req.value("friendName").toString(),
+                                             req.value("playingGame").toString(),
+                                             req.value("autoStream").toBool());
+            } else {
+                psn_pending_join_request["waitingClients"] = true;
+                psn_api->fetchCanClients(acc.account_id, acc.app_access_token);
+            }
+        } else {
+            psn_api->fetchUserPlayHistoryAndTrophies(acc.account_id, acc.app_access_token);
+        }
+        return;
+    }
+
+    if (targetMode == 1)
+        psn_detail_pending_auth = true;
+    else if (targetMode == 2)
+        psn_friends_pending_auth = true;
+    else if (targetMode == 0)
+        psn_history_pending_auth = true;
+
+    if (app_token_in_flight)
+        return;
+
+    if (!acc.app_refresh_token.isEmpty()) {
+        app_token_in_flight = true;
+        psn_api->refreshAppTokens(acc.account_id, acc.app_refresh_token);
+        return;
+    }
+
+    if (!acc.npsso.isEmpty()) {
+        app_token_in_flight = true;
+        psn_api->exchangeNpssoForAppTokens(acc.account_id, acc.npsso);
+        return;
+    }
+
+    if (targetMode == 1) {
+        psn_detail_pending_auth = false;
+        psn_title_trophy_loading = false;
+        psn_title_trophy_error = QStringLiteral("尚未完成游玩记录/奖杯授权");
+        emit psnTrophyDetailChanged();
+    } else if (targetMode == 2) {
+        psn_friends_pending_auth = false;
+        psn_friends_loading = false;
+        psn_friends_needs_auth = true;
+        psn_friends_error.clear();
+        emit psnFriendsChanged();
+    } else if (targetMode == 3) {
+        psn_pending_join_request.clear();
+        psn_join_in_progress = false;
+        psn_join_status_error = true;
+        psn_join_status_message = QStringLiteral("当前账号尚未完成 PSN 移动授权，无法远程加入游戏");
+        emit psnJoinStateChanged();
+    } else {
+        psn_history_loading = false;
+        psn_history_needs_auth = true;
+        psn_history_error.clear();
+        emit psnHistoryChanged();
+    }
+}
+
+void QmlBackend::joinFriendGame(const QVariantMap &friendItem, bool autoStream)
+{
+    if (!settings || !psn_api)
+        return;
+    const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    if (acc.account_id.isEmpty()) {
+        psn_join_status_error = true;
+        psn_join_status_message = QStringLiteral("请先登录 PSN 账号");
+        emit psnJoinStateChanged();
+        return;
+    }
+    const QVariant gameIntent = friendItem.value("gameIntent");
+    const bool hasIntent = gameIntent.isValid() && !gameIntent.isNull()
+                           && (!gameIntent.toString().isEmpty() || !gameIntent.toMap().isEmpty());
+    if (!hasIntent) {
+        psn_join_status_error = true;
+        psn_join_status_message = QStringLiteral("该好友当前对局未开放直接加入凭证");
+        emit psnJoinStateChanged();
+        return;
+    }
+
+    const QString friendName = friendItem.value("onlineId").toString();
+    const QString playingGame = friendItem.value("playingGame").toString();
+    const QString gameTid = friendItem.value("gameTitleId").toString();
+
+    psn_join_in_progress = true;
+    psn_join_status_error = false;
+    psn_join_status_message = QStringLiteral("正在向 PS5 发送加入 %1 的《%2》指令...").arg(friendName, playingGame);
+    emit psnJoinStateChanged();
+
+    psn_pending_join_request.clear();
+    psn_pending_join_request["accountId"] = acc.account_id;
+    psn_pending_join_request["friendName"] = friendName;
+    psn_pending_join_request["playingGame"] = playingGame;
+    psn_pending_join_request["gameTitleId"] = gameTid;
+    psn_pending_join_request["gameIntent"] = gameIntent;
+    psn_pending_join_request["autoStream"] = autoStream;
+    psn_pending_join_request["waitingClients"] = false;
+
+    ensureAppTokenAndFetch(acc, 3);
+}
+
+void QmlBackend::clearPsnJoinStatus()
+{
+    psn_join_in_progress = false;
+    psn_join_status_error = false;
+    psn_join_status_message.clear();
+    emit psnJoinStateChanged();
+}
+
+void QmlBackend::refreshPsnPlayHistory(bool force)
+{
+    if (!settings || !psn_api)
+        return;
+    const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    if (acc.account_id.isEmpty()) {
+        psn_history_loading = false;
+        psn_history_needs_auth = false;
+        psn_history_error.clear();
+        emit psnHistoryChanged();
+        return;
+    }
+
+    psn_api->invalidateHistoryRequests();
+    psn_history_retry_auth = false;
+
+    if (!force && psn_history_cache.contains(acc.account_id)) {
+        psn_history_needs_auth = false;
+        psn_history_loading = false;
+        psn_history_error.clear();
+        emit psnHistoryChanged();
+        return;
+    }
+
+    if (force) {
+        psn_presence_cache.remove(acc.account_id);
+        const QString prefix = acc.account_id + QLatin1Char('|');
+        for (auto it = psn_trophy_detail_cache.begin(); it != psn_trophy_detail_cache.end();) {
+            if (it.key().startsWith(prefix))
+                it = psn_trophy_detail_cache.erase(it);
+            else
+                ++it;
+        }
+        enrichActivePsnProfileIfNeeded();
+    }
+
+    psn_history_loading = true;
+    psn_history_needs_auth = false;
+    psn_history_error.clear();
+    emit psnHistoryChanged();
+
+    ensureAppTokenAndFetch(acc, 0);
+}
+
+void QmlBackend::refreshPsnFriends(bool force)
+{
+    if (!settings || !psn_api)
+        return;
+    const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    if (acc.account_id.isEmpty()) {
+        psn_friends_loading = false;
+        psn_friends_needs_auth = false;
+        psn_friends_error.clear();
+        emit psnFriendsChanged();
+        return;
+    }
+
+    psn_api->invalidateFriendsRequests();
+    psn_history_retry_auth = false;
+
+    if (!force && psn_friends_cache.contains(acc.account_id)) {
+        psn_friends_needs_auth = false;
+        psn_friends_loading = false;
+        psn_friends_error.clear();
+        emit psnFriendsChanged();
+        return;
+    }
+
+    psn_friends_loading = true;
+    psn_friends_needs_auth = false;
+    psn_friends_error.clear();
+    emit psnFriendsChanged();
+
+    ensureAppTokenAndFetch(acc, 2);
+}
+
+void QmlBackend::authorizePsnHistoryWithNpsso(const QString &npsso)
+{
+    if (!settings || !psn_api)
+        return;
+    QString clean = npsso.trimmed();
+    if (clean.startsWith('{')) {
+        const QJsonDocument doc = QJsonDocument::fromJson(clean.toUtf8());
+        if (doc.isObject())
+            clean = doc.object().value("npsso").toString().trimmed();
+    }
+    if (clean.length() < 32) {
+        psn_history_needs_auth = true;
+        psn_history_error = QStringLiteral("NPSSO 格式无效（应为 64 位字符串或包含 npsso 的 JSON）");
+        psn_friends_needs_auth = true;
+        psn_friends_error = psn_history_error;
+        emit psnHistoryChanged();
+        emit psnFriendsChanged();
+        return;
+    }
+
+    const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    if (acc.account_id.isEmpty())
+        return;
+
+    settings->UpdatePsnAccountAppData(acc.account_id, QString(), clean, QString(), QString(), QString());
+    psn_history_retry_auth = false;
+    psn_history_loading = true;
+    psn_history_needs_auth = false;
+    psn_history_error.clear();
+    psn_friends_loading = true;
+    psn_friends_needs_auth = false;
+    psn_friends_error.clear();
+    psn_history_pending_auth = true;
+    psn_friends_pending_auth = true;
+    app_token_in_flight = true;
+    emit psnHistoryChanged();
+    emit psnFriendsChanged();
+
+    psn_api->exchangeNpssoForAppTokens(acc.account_id, clean);
+}
+
+void QmlBackend::openNpssoLink()
+{
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://ca.account.sony.com/api/v1/ssocookie")));
+}
+
+void QmlBackend::openGameTrophies(const QVariantMap &game, bool force)
+{
+    if (!settings || !psn_api)
+        return;
+    const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    psn_selected_game = game;
+    psn_title_trophy_groups.clear();
+    psn_title_trophies.clear();
+    psn_title_trophy_error.clear();
+
+    const QString commId = game.value("npCommunicationId").toString();
+    const QString cacheKey = (!acc.account_id.isEmpty() && !commId.isEmpty())
+        ? QStringLiteral("%1|%2").arg(acc.account_id, commId)
+        : QString();
+
+    if (!force && !cacheKey.isEmpty() && psn_trophy_detail_cache.contains(cacheKey)) {
+        const auto &cached = psn_trophy_detail_cache.value(cacheKey);
+        psn_title_trophy_groups = cached.first;
+        psn_title_trophies = cached.second;
+        psn_title_trophy_loading = false;
+        emit psnTrophyDetailChanged();
+        return;
+    }
+
+    psn_api->invalidateTrophyDetailRequests();
+    psn_title_trophy_loading = true;
+    psn_history_retry_auth = false;
+    psn_pending_detail_game = game;
+    emit psnTrophyDetailChanged();
+
+    ensureAppTokenAndFetch(acc, 1);
 }
 
 void PsnConnectionWorker::ConnectPsnConnection(StreamSession *session, const QString &duid, const bool &ps5)

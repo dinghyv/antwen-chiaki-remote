@@ -199,9 +199,15 @@ struct PsnAccountEntry
 	QString psn_account_id_b64;
 	QString online_id;
 	QString region;
+	QString avatar_url;
+	QString npsso;
 	QString access_token;
 	QString refresh_token;
 	QString expiry;
+	QString app_access_token;
+	QString app_refresh_token;
+	QString app_expiry;
+	bool is_plus = false;
 };
 
 class Settings : public QObject
@@ -499,10 +505,18 @@ class Settings : public QObject
 
 		QList<PsnAccountEntry> GetPsnAccounts() const { return psn_accounts; }
 		QString GetActivePsnAccountId() const { return active_psn_account_id; }
+		PsnAccountEntry GetActivePsnAccountEntry() const;
 		void UpsertPsnAccount(const PsnAccountEntry &entry, bool activate = true);
 		bool SwitchPsnAccount(const QString &account_id);
 		void RemovePsnAccount(const QString &account_id);
 		void UpdateActivePsnTokens(const QString &access_token, const QString &refresh_token, const QString &expiry);
+		void UpdatePsnAccountAppData(const QString &account_id,
+			const QString &avatar_url,
+			const QString &npsso,
+			const QString &app_access_token,
+			const QString &app_refresh_token,
+			const QString &app_expiry);
+		void UpdatePsnAccountPlusStatus(const QString &account_id, bool is_plus);
 
 		QString GetTimeFormat() const     { return time_format; }
 		void ClearKeyMapping();

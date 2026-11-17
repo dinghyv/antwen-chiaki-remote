@@ -103,7 +103,14 @@ struct PopupState {
     bool finished = false;
     bool cancelled = false;
     std::string redirect_url;
+    std::string npsso;
     std::string error;
+
+    void close_now() {
+        if (hwnd) {
+            PostMessageW(hwnd, WM_APP_CLOSE_LOGIN, 0, 0);
+        }
+    }
 
     void handle_uri(const std::string& uri, ICoreWebView2NavigationStartingEventArgs* nav_args) {
         if (finished) return;
@@ -114,9 +121,61 @@ struct PopupState {
         }
         finished = true;
         redirect_url = uri;
-        if (hwnd) {
-            PostMessageW(hwnd, WM_APP_CLOSE_LOGIN, 0, 0);
+
+        if (webview) {
+            ICoreWebView2_2* webview2 = nullptr;
+            if (SUCCEEDED(webview->QueryInterface(IID_ICoreWebView2_2, reinterpret_cast<void**>(&webview2))) && webview2) {
+                ICoreWebView2CookieManager* cookie_mgr = nullptr;
+                if (SUCCEEDED(webview2->get_CookieManager(&cookie_mgr)) && cookie_mgr) {
+                    auto* cookie_cb = new ComCallback2<
+                        ICoreWebView2GetCookiesCompletedHandler,
+                        HRESULT,
+                        ICoreWebView2CookieList*>(
+                        IID_ICoreWebView2GetCookiesCompletedHandler,
+                        [this, cookie_mgr, webview2](HRESULT hr_cookies, ICoreWebView2CookieList* list) -> HRESULT {
+                            if (SUCCEEDED(hr_cookies) && list) {
+                                UINT count = 0;
+                                if (SUCCEEDED(list->get_Count(&count))) {
+                                    for (UINT i = 0; i < count; ++i) {
+                                        ICoreWebView2Cookie* cookie = nullptr;
+                                        if (SUCCEEDED(list->GetValueAtIndex(i, &cookie)) && cookie) {
+                                            LPWSTR name_w = nullptr;
+                                            if (SUCCEEDED(cookie->get_Name(&name_w)) && name_w) {
+                                                if (wcscmp(name_w, L"npsso") == 0) {
+                                                    LPWSTR val_w = nullptr;
+                                                    if (SUCCEEDED(cookie->get_Value(&val_w)) && val_w) {
+                                                        std::string v = wide_to_utf8(val_w);
+                                                        if (!v.empty()) {
+                                                            npsso = std::move(v);
+                                                        }
+                                                        CoTaskMemFree(val_w);
+                                                    }
+                                                }
+                                                CoTaskMemFree(name_w);
+                                            }
+                                            cookie->Release();
+                                        }
+                                        if (!npsso.empty())
+                                            break;
+                                    }
+                                }
+                            }
+                            cookie_mgr->Release();
+                            webview2->Release();
+                            close_now();
+                            return S_OK;
+                        });
+                    HRESULT hg = cookie_mgr->GetCookies(L"https://ca.account.sony.com", cookie_cb);
+                    cookie_cb->Release();
+                    if (SUCCEEDED(hg)) {
+                        return;
+                    }
+                    cookie_mgr->Release();
+                }
+                webview2->Release();
+            }
         }
+        close_now();
     }
 };
 
@@ -403,6 +462,7 @@ void WebView2LoginSession::thread_main(std::string url, std::string user_data_di
         result_.completed = state.finished;
         result_.cancelled = state.cancelled;
         result_.redirect_url = std::move(state.redirect_url);
+        result_.npsso = std::move(state.npsso);
         result_.error = std::move(state.error);
         result_ready_.store(true);
     }

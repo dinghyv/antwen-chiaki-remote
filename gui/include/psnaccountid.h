@@ -32,7 +32,7 @@ public:
     PSNAccountID(Settings *settings, QObject *parent = nullptr);
 
 
-    void GetPsnAccountId(QString redirectCode);
+    void GetPsnAccountId(QString redirectCode, QString npsso = QString());
 
 
 signals:
@@ -44,6 +44,7 @@ private:
     QString basicAuthHeader;
     Settings *settings = {};
     QString pendingCode;
+    QString pendingNpsso;
     bool triedV3Token = false;
     bool triedProfileFallback = false;
     bool finalizingProfile = false;
@@ -53,9 +54,11 @@ private:
     QString pendingAccountIdDecimal;
     QString pendingAccountIdB64;
     QString pendingRegion;
+    QString pendingAvatarUrl;
+    bool pendingIsPlus = false;
 
     void fetchProfileOrFinish();
-    void completeWithAccount(const QString& onlineId, const QString& region);
+    void completeWithAccount(const QString& onlineId, const QString& region, const QString& avatarUrl = QString());
 
     static QByteArray to_bytes_little_endian(long long number, int num_bytes) {
         QByteArray byte_array;

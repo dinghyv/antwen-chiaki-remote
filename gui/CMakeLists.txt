@@ -37,6 +37,8 @@ set(CORE_SOURCE_FILES
 	src/psnaccountid.cpp
 	include/psntoken.h
 	src/psntoken.cpp
+	include/psnapiclient.h
+	src/psnapiclient.cpp
 	include/jsonrequester.h
 	src/jsonrequester.cpp
 	include/qmlmainwindow.h

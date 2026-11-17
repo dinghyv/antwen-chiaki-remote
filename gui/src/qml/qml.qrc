@@ -29,6 +29,7 @@
     <file>desktop/DesktopSwitch.qml</file>
     <file>desktop/DesktopHomeView.qml</file>
     <file>desktop/DesktopSettingsDialog.qml</file>
+    <file>desktop/DesktopGameTrophiesDialog.qml</file>
     <file>desktop/icons/arrow-left.svg</file>
     <file>desktop/icons/refresh.svg</file>
     <file>desktop/icons/plus.svg</file>
@@ -45,6 +46,15 @@
     <file>desktop/icons/sliders.svg</file>
     <file>desktop/icons/ps5-logo.svg</file>
     <file>desktop/icons/ps4-logo.svg</file>
+    <file>desktop/icons/ps-logo.svg</file>
+    <file>desktop/icons/ps-shapes.svg</file>
+    <file>desktop/icons/trophy.svg</file>
+    <file>desktop/icons/history.svg</file>
+    <file>desktop/icons/playstation-plus.svg</file>
+    <file>desktop/images/main-bg.png</file>
+    <file>desktop/images/sidebar-bg.png</file>
+    <file>desktop/images/host-card-ps5.png</file>
+    <file>desktop/images/host-card-ps4.png</file>
     <file>controls/Button.qml</file>
     <file>controls/CheckBox.qml</file>
     <file>controls/ComboBox.qml</file>

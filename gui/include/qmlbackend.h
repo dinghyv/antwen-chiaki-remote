@@ -5,6 +5,7 @@
 #include "qmlmainwindow.h"
 #include "qmlcontroller.h"
 #include "qmlsettings.h"
+#include "psnapiclient.h"
 #ifdef Q_OS_WINDOWS
 #include "webview2_login.h"
 #endif
@@ -99,6 +100,25 @@ class QmlBackend : public QObject
     Q_PROPERTY(QVariantList psnAccounts READ psnAccounts NOTIFY psnAccountsChanged)
     Q_PROPERTY(QString activePsnAccountId READ activePsnAccountId NOTIFY psnAccountsChanged)
     Q_PROPERTY(bool updatingPsnHosts READ isUpdatingPsnHosts NOTIFY updatingPsnHostsChanged)
+    Q_PROPERTY(QVariantList psnPlayHistory READ psnPlayHistory NOTIFY psnHistoryChanged)
+    Q_PROPERTY(QVariantMap psnTrophySummary READ psnTrophySummary NOTIFY psnHistoryChanged)
+    Q_PROPERTY(bool psnHistoryLoading READ psnHistoryLoading NOTIFY psnHistoryChanged)
+    Q_PROPERTY(bool psnHistoryNeedsAuth READ psnHistoryNeedsAuth NOTIFY psnHistoryChanged)
+    Q_PROPERTY(QString psnHistoryError READ psnHistoryError NOTIFY psnHistoryChanged)
+    Q_PROPERTY(QVariantMap psnSelectedGame READ psnSelectedGame NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QVariantList psnTitleTrophyGroups READ psnTitleTrophyGroups NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QVariantList psnTitleTrophies READ psnTitleTrophies NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(bool psnTitleTrophyLoading READ psnTitleTrophyLoading NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QString psnTitleTrophyError READ psnTitleTrophyError NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QVariantList psnFriends READ psnFriends NOTIFY psnFriendsChanged)
+    Q_PROPERTY(int psnFriendsOnlineCount READ psnFriendsOnlineCount NOTIFY psnFriendsChanged)
+    Q_PROPERTY(bool psnFriendsLoading READ psnFriendsLoading NOTIFY psnFriendsChanged)
+    Q_PROPERTY(bool psnFriendsNeedsAuth READ psnFriendsNeedsAuth NOTIFY psnFriendsChanged)
+    Q_PROPERTY(QString psnFriendsError READ psnFriendsError NOTIFY psnFriendsChanged)
+    Q_PROPERTY(QVariantList psnCanClients READ psnCanClients NOTIFY psnCanClientsChanged)
+    Q_PROPERTY(bool psnJoinInProgress READ psnJoinInProgress NOTIFY psnJoinStateChanged)
+    Q_PROPERTY(QString psnJoinStatusMessage READ psnJoinStatusMessage NOTIFY psnJoinStateChanged)
+    Q_PROPERTY(bool psnJoinStatusError READ psnJoinStatusError NOTIFY psnJoinStateChanged)
 
 public:
 
@@ -138,6 +158,25 @@ public:
     QVariantList psnAccounts() const;
     QString activePsnAccountId() const { return settings ? settings->GetActivePsnAccountId() : QString(); }
     bool isUpdatingPsnHosts() const { return updating_psn_hosts; }
+    QVariantList psnPlayHistory() const;
+    QVariantMap psnTrophySummary() const;
+    bool psnHistoryLoading() const { return psn_history_loading; }
+    bool psnHistoryNeedsAuth() const { return psn_history_needs_auth; }
+    QString psnHistoryError() const { return psn_history_error; }
+    QVariantMap psnSelectedGame() const { return psn_selected_game; }
+    QVariantList psnTitleTrophyGroups() const { return psn_title_trophy_groups; }
+    QVariantList psnTitleTrophies() const { return psn_title_trophies; }
+    bool psnTitleTrophyLoading() const { return psn_title_trophy_loading; }
+    QString psnTitleTrophyError() const { return psn_title_trophy_error; }
+    QVariantList psnFriends() const;
+    int psnFriendsOnlineCount() const;
+    bool psnFriendsLoading() const { return psn_friends_loading; }
+    bool psnFriendsNeedsAuth() const { return psn_friends_needs_auth; }
+    QString psnFriendsError() const { return psn_friends_error; }
+    QVariantList psnCanClients() const;
+    bool psnJoinInProgress() const { return psn_join_in_progress; }
+    QString psnJoinStatusMessage() const { return psn_join_status_message; }
+    bool psnJoinStatusError() const { return psn_join_status_error; }
 
     QVariantList currentControllerMapping() const;
 
@@ -210,6 +249,13 @@ public:
     Q_INVOKABLE void switchPsnAccount(const QString &account_id);
     Q_INVOKABLE void removePsnAccount(const QString &account_id);
     Q_INVOKABLE void refreshPsnHosts();
+    Q_INVOKABLE void refreshPsnPlayHistory(bool force = true);
+    Q_INVOKABLE void authorizePsnHistoryWithNpsso(const QString &npsso);
+    Q_INVOKABLE void openNpssoLink();
+    Q_INVOKABLE void openGameTrophies(const QVariantMap &game, bool force = false);
+    Q_INVOKABLE void refreshPsnFriends(bool force = true);
+    Q_INVOKABLE void joinFriendGame(const QVariantMap &friendItem, bool autoStream = false);
+    Q_INVOKABLE void clearPsnJoinStatus();
     Q_INVOKABLE bool navigateFocus(int qt_key);
     Q_INVOKABLE void stopAutoConnect();
     Q_INVOKABLE void setConsolePin(int index, QString console_pin);
@@ -255,6 +301,11 @@ signals:
     void psnTokenChanged();
     void psnAccountsChanged();
     void updatingPsnHostsChanged();
+    void psnHistoryChanged();
+    void psnTrophyDetailChanged();
+    void psnFriendsChanged();
+    void psnCanClientsChanged();
+    void psnJoinStateChanged();
     void psnCredsExpired();
     void autoConnectChanged();
     void wakeupStartInitiated();
@@ -360,6 +411,37 @@ private:
     bool wakeup_start = false;
     QMap<QString, PsnHost> psn_hosts = {};
     QMap<QString, PsnHost> psn_nickname_hosts = {};
+    PsnApiClient *psn_api = {};
+    QString pending_webview2_npsso;
+    QHash<QString, QVariantList> psn_history_cache;
+    QHash<QString, QVariantMap> psn_summary_cache;
+    QHash<QString, QPair<QVariantList, QVariantList>> psn_trophy_detail_cache;
+    QHash<QString, QPair<QString, QString>> psn_presence_cache;
+    QHash<QString, QPair<QVariantList, int>> psn_friends_cache;
+    QHash<QString, QVariantList> psn_can_clients_cache;
+    bool psn_join_in_progress = false;
+    QString psn_join_status_message;
+    bool psn_join_status_error = false;
+    QVariantMap psn_pending_join_request;
+    bool psn_history_loading = false;
+    bool psn_history_needs_auth = false;
+    bool psn_history_pending_auth = false;
+    bool psn_history_retry_auth = false;
+    bool app_token_in_flight = false;
+    QString psn_history_error;
+    bool psn_friends_loading = false;
+    bool psn_friends_needs_auth = false;
+    bool psn_friends_pending_auth = false;
+    QString psn_friends_error;
+    QVariantMap psn_selected_game;
+    QVariantList psn_title_trophy_groups;
+    QVariantList psn_title_trophies;
+    bool psn_title_trophy_loading = false;
+    bool psn_detail_pending_auth = false;
+    QString psn_title_trophy_error;
+    QVariantMap psn_pending_detail_game;
+    void setupPsnApiClient();
+    void ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode); // 0=history, 1=detail, 2=friends
 #ifdef Q_OS_WINDOWS
     WebView2LoginSession webview2_login;
     QTimer *webview2_poll_timer = {};

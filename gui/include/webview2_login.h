@@ -10,6 +10,7 @@ struct WebView2LoginResult {
     bool completed = false;
     bool cancelled = false;
     std::string redirect_url;
+    std::string npsso;
     std::string error;
 };
 

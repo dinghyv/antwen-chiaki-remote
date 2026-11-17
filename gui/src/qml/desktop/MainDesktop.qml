@@ -248,6 +248,10 @@ Item {
         stack.push(controllerMappingDialogComponent);
     }
 
+    function showGameTrophiesDialog() {
+        stack.push(gameTrophiesDialogComponent);
+    }
+
     Component.onCompleted: {
         if (Chiaki.session)
             stack.replace(stack.get(0), streamViewComponent, {}, StackView.Immediate);
@@ -255,7 +259,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#0e131c"
+        color: "#040916"
         visible: !Chiaki.window.hasVideo && !Chiaki.window.keepVideo
     }
 
@@ -266,12 +270,37 @@ Item {
         initialItem: desktopHomeComponent
         font.pixelSize: 14
 
+        pushEnter: Transition {
+            ParallelAnimation {
+                PropertyAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 240; easing.type: Easing.OutCubic }
+                PropertyAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 260; easing.type: Easing.OutCubic }
+            }
+        }
+        pushExit: Transition {
+            ParallelAnimation {
+                PropertyAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 180; easing.type: Easing.OutCubic }
+                PropertyAnimation { property: "scale"; from: 1.0; to: 1.03; duration: 200; easing.type: Easing.OutCubic }
+            }
+        }
+        popEnter: Transition {
+            ParallelAnimation {
+                PropertyAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 220; easing.type: Easing.OutCubic }
+                PropertyAnimation { property: "scale"; from: 1.03; to: 1.0; duration: 240; easing.type: Easing.OutCubic }
+            }
+        }
+        popExit: Transition {
+            ParallelAnimation {
+                PropertyAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 180; easing.type: Easing.OutCubic }
+                PropertyAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 180; easing.type: Easing.OutCubic }
+            }
+        }
+
         replaceEnter: Transition {
             PropertyAnimation {
                 property: "opacity"
                 from: 0.01
                 to: 1.0
-                duration: 180
+                duration: 200
             }
         }
 
@@ -576,4 +605,5 @@ Item {
     Component { id: psnTokenDialogComponent; RootViews.PSNTokenDialog { } }
     Component { id: registDialogComponent; RootViews.RegistDialog { } }
     Component { id: controllerMappingDialogComponent; RootViews.ControllerMappingDialog { } }
+    Component { id: gameTrophiesDialogComponent; DesktopGameTrophiesDialog { } }
 }
