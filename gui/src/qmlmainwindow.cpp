@@ -44,16 +44,26 @@ extern "C" {
 #include <QVulkanInstance>
 #include <QQuickItem>
 #include <QQmlEngine>
+#include <QQmlNetworkAccessManagerFactory>
+#include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QDir>
 #include <QQmlComponent>
 #include <QQmlIncubationController>
 #include <QQuickRenderTarget>
 #include <QQuickRenderControl>
+#include <QQuickOpenGLUtils>
 #include <QQuickGraphicsDevice>
 #include <QTimer>
 #include <QWaitCondition>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QtGlobal>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -2726,6 +2736,7 @@ QmlMainWindow::~QmlMainWindow()
 
 void QmlMainWindow::updateWindowType(WindowType type)
 {
+    prepareStreamWindow();
     switch (type) {
     case WindowType::SelectedResolution:
         setVideoMode(VideoMode::Normal);
@@ -2927,6 +2938,31 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
+#ifdef _WIN32
+static void applyWindowsTitleBarTheme(HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm)
+        return;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    auto setAttr = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    if (setAttr) {
+        BOOL darkMode = TRUE;
+        setAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
+        // Match PlayStation midnight blue (#071127), COLORREF = 0x00BBGGRR
+        COLORREF captionColor = RGB(7, 17, 39);
+        COLORREF textColor = RGB(226, 232, 240);
+        COLORREF borderColor = RGB(26, 50, 99);
+        setAttr(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &captionColor, sizeof(captionColor));
+        setAttr(hwnd, 36 /* DWMWA_TEXT_COLOR */, &textColor, sizeof(textColor));
+        setAttr(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor, sizeof(borderColor));
+    }
+    FreeLibrary(dwm);
+}
+#endif
+
 void QmlMainWindow::show()
 {
     const QUrl root_qml_url = QUrl(QStringLiteral("qrc:/desktop/MainDesktop.qml"));
@@ -2969,6 +3005,10 @@ void QmlMainWindow::show()
         }
         setWindowAdjustable(true);
     }
+    saveWindowGeometry();
+#ifdef _WIN32
+    applyWindowsTitleBarTheme(reinterpret_cast<HWND>(winId()));
+#endif
 }
 
 namespace {
@@ -4877,6 +4917,12 @@ void QmlMainWindow::doneOpenGLContextCurrent()
 
 void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 {
+    geometry_save_timer.setSingleShot(true);
+    geometry_save_timer.setInterval(180);
+    connect(&geometry_save_timer, &QTimer::timeout, this, &QmlMainWindow::saveWindowGeometry);
+    gui_render_timer.setSingleShot(true);
+    gui_render_timer.setTimerType(Qt::PreciseTimer);
+    connect(&gui_render_timer, &QTimer::timeout, this, &QmlMainWindow::update);
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
     setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
@@ -5194,6 +5240,38 @@ renderer_backend_ready:
     deferred_swap_thread->start(QThread::HighPriority);
 
     qml_engine = new QQmlEngine(this);
+    class ChiakiQmlNetworkManager : public QNetworkAccessManager {
+    public:
+        explicit ChiakiQmlNetworkManager(QObject *parent = nullptr) : QNetworkAccessManager(parent) {
+            setTransferTimeout(60000);
+            auto *diskCache = new QNetworkDiskCache(this);
+            const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                                     + QStringLiteral("/qml-images");
+            QDir().mkpath(cacheDir);
+            diskCache->setCacheDirectory(cacheDir);
+            diskCache->setMaximumCacheSize(256LL * 1024LL * 1024LL);
+            setCache(diskCache);
+        }
+    protected:
+        QNetworkReply *createRequest(Operation op, const QNetworkRequest &originalReq,
+                                     QIODevice *outgoingData = nullptr) override {
+            if (op == GetOperation && originalReq.attribute(QNetworkRequest::CacheLoadControlAttribute).isNull()) {
+                QNetworkRequest req(originalReq);
+                req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+                req.setAttribute(QNetworkRequest::CacheSaveControlAttribute, true);
+                return QNetworkAccessManager::createRequest(op, req, outgoingData);
+            }
+            return QNetworkAccessManager::createRequest(op, originalReq, outgoingData);
+        }
+    };
+    class ChiakiQmlNetworkFactory : public QQmlNetworkAccessManagerFactory {
+    public:
+        QNetworkAccessManager *create(QObject *parent) override {
+            return new ChiakiQmlNetworkManager(parent);
+        }
+    };
+    static ChiakiQmlNetworkFactory s_qml_nam_factory;
+    qml_engine->setNetworkAccessManagerFactory(&s_qml_nam_factory);
     qml_engine->addImageProvider(QStringLiteral("svg"), new QmlSvgProvider);
     if (!qml_engine->incubationController()) {
         auto *controller = quick_window->incubationController();
@@ -5313,13 +5391,7 @@ renderer_backend_ready:
             setStreamWindowAdjustable(false);
             if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
             {
-                if(!this->settings->GetGeometry().isEmpty())
-                {
-                    setGeometry(this->settings->GetGeometry());
-                    normalTime();
-                }
-                else
-                    showMaximized();
+                restoreDesktopWindow();
             }
             scheduleUpdate(true, UpdateRequestReason::SceneChanged);
         }
@@ -5456,6 +5528,29 @@ void QmlMainWindow::fullscreenTime()
 void QmlMainWindow::update()
 {
     Q_ASSERT(QThread::currentThread() == QGuiApplication::instance()->thread());
+
+    // OpenGL draws on the GUI thread. Pace dispatch with a timer, never by
+    // sleeping in render()/submit while mouse and native window messages wait.
+    if (render_backend == RenderBackend::OpenGL) {
+        double interval_ms = stream_session_active.loadAcquire() != 0
+            ? stream_configured_frame_interval_ms
+            : 1000.0 / qMax(30.0, screen() ? screen()->refreshRate() : 60.0);
+        if (interval_ms <= 0.0)
+            interval_ms = 1000.0 / 60.0;
+#ifdef Q_OS_WIN
+        if (native_move_active)
+            interval_ms = qMax(interval_ms, 1000.0 / 30.0);
+#endif
+        const qint64 now = static_cast<qint64>(chiaki_time_now_monotonic_us());
+        const qint64 remaining = static_cast<qint64>(interval_ms * 1000) - (now - last_gui_render_dispatch_us);
+        if (last_gui_render_dispatch_us && remaining > 0) {
+            if (!gui_render_timer.isActive())
+                gui_render_timer.start(static_cast<int>((remaining + 999) / 1000));
+            return;
+        }
+        gui_render_timer.stop();
+        last_gui_render_dispatch_us = now;
+    }
 
     {
         QMutexLocker locker(&render_schedule_mutex);
@@ -5638,6 +5733,13 @@ bool QmlMainWindow::throttleFramePresentation(double interval_s)
 
     if (present_pacing_reset_pending.fetchAndStoreRelaxed(0) != 0)
         reset_present_pacing();
+
+    if (QThread::currentThread() == QGuiApplication::instance()->thread()) {
+        // The GUI-thread backend is paced before dispatch by gui_render_timer.
+        // Waiting here stalls title-bar dragging, input, and every QML page.
+        reset_present_pacing();
+        return true;
+    }
 
     if (interval_s <= 0.0) {
         reset_present_pacing();
@@ -6294,6 +6396,15 @@ void QmlMainWindow::sync()
         return;
     const qint64 sync_quick_render_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     quick_need_render.storeRelaxed(quick_render->sync() ? 1 : 0);
+    if (render_backend == RenderBackend::OpenGL) {
+        // A Qt Quick GL frame must not span libplacebo calls. Those calls can
+        // change GL state and release the shared context before Qt submits its
+        // recorded commands. Finish the scene graph frame while it still owns
+        // the context; libplacebo only samples the completed texture afterward.
+        quick_need_render.storeRelaxed(0);
+        quick_render->render();
+        endFrame();
+    }
     const qint64 sync_quick_render_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (sync_quick_render_end_us >= sync_quick_render_begin_us) {
         const qint64 sync_quick_render_us = sync_quick_render_end_us - sync_quick_render_begin_us;
@@ -6317,6 +6428,7 @@ void QmlMainWindow::beginFrame()
     if (render_backend == RenderBackend::OpenGL) {
         if (!makeOpenGLContextCurrent())
             return;
+        QQuickOpenGLUtils::resetOpenGLState();
         quick_frame = true;
         quick_render->beginFrame();
         return;
@@ -6414,6 +6526,7 @@ void QmlMainWindow::endFrame()
     if (render_backend == RenderBackend::OpenGL) {
         quick_frame = false;
         quick_render->endFrame();
+        QQuickOpenGLUtils::resetOpenGLState();
         doneOpenGLContextCurrent();
         return;
     }
@@ -6987,7 +7100,6 @@ void QmlMainWindow::render()
                 logQuickBeginFrameStats(quick_begin_after_us, quick_begin_after_us - quick_begin_begin_us);
             if (quick_frame) {
                 const qint64 quick_render_call_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-                clearQuickOpenGLTarget(quick_fbo);
                 quick_render->render();
                 const qint64 quick_render_call_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
                 if (quick_render_call_after_us >= quick_render_call_begin_us)
@@ -7476,8 +7588,6 @@ void QmlMainWindow::render()
                 logQuickBeginFrameStats(quick_begin_after_us, quick_begin_after_us - quick_begin_begin_us);
             if (quick_frame) {
                 const qint64 quick_render_call_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-                if (render_backend == RenderBackend::OpenGL)
-                    clearQuickOpenGLTarget(quick_fbo);
                 quick_render->render();
                 const qint64 quick_render_call_after_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
                 if (quick_render_call_after_us >= quick_render_call_begin_us)
@@ -7726,7 +7836,8 @@ bool QmlMainWindow::handleShortcut(QKeyEvent *event)
             session->ToggleMute();
         return true;
     case Qt::Key_O:
-        emit menuRequested();
+        if (!event->isAutoRepeat())
+            emit menuRequested();
         return true;
     case Qt::Key_Q:
 #ifndef Q_OS_MACOS
@@ -7748,6 +7859,38 @@ bool QmlMainWindow::nvidiaCard() const
     return nvidia_card;
 }
 
+#ifdef Q_OS_WIN
+bool QmlMainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+    auto *msg = static_cast<MSG *>(message);
+    constexpr UINT_PTR moveTimer = 0x43484e47;
+    if (msg->message == WM_ENTERSIZEMOVE) {
+        native_move_active = true;
+        // OpenGL already uses Qt's GUI timer; do not force extra GPU work from
+        // the native move loop. Vulkan only needs its queued dispatch drained.
+        if (render_backend == RenderBackend::Vulkan)
+            SetTimer(msg->hwnd, moveTimer, 16, nullptr);
+    } else if (msg->message == WM_EXITSIZEMOVE) {
+        native_move_active = false;
+        KillTimer(msg->hwnd, moveTimer);
+        geometry_save_timer.start();
+        scheduleUpdate(true);
+    } else if (msg->message == WM_TIMER && msg->wParam == moveTimer) {
+        // DefWindowProc runs a nested loop while dragging the native frame.
+        // Drain only this window's queued frame work, without recursively
+        // dispatching user input or deferred deletions through processEvents().
+        if (!pumping_move_events) {
+            pumping_move_events = true;
+            QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+            pumping_move_events = false;
+        }
+        *result = 0;
+        return true;
+    }
+    return QWindow::nativeEvent(eventType, message, result);
+}
+#endif
+
 bool QmlMainWindow::event(QEvent *event)
 {
     switch (event->type()) {
@@ -7767,6 +7910,11 @@ bool QmlMainWindow::event(QEvent *event)
         }
         QGuiApplication::sendEvent(quick_window, event);
         break;
+    case QEvent::Wheel:
+        if (session && !grab_input)
+            return true;
+        QGuiApplication::sendEvent(quick_window, event);
+        return event->isAccepted() ? true : QWindow::event(event);
     case QEvent::MouseButtonDblClick:
         if(!settings->GetFullscreenDoubleClickEnabled())
             break;
@@ -7813,6 +7961,7 @@ bool QmlMainWindow::event(QEvent *event)
             event->ignore();
             return true;
         }
+        saveWindowGeometry();
         if (quick_render->thread() == QThread::currentThread())
             destroySwapchain();
         else
@@ -7826,6 +7975,12 @@ bool QmlMainWindow::event(QEvent *event)
 
     switch (event->type()) {
     case QEvent::Expose:
+        if (isExposed() == swapchain_exposed) {
+            if (isExposed())
+                scheduleUpdate(false);
+            break;
+        }
+        swapchain_exposed = isExposed();
         if (isExposed())
             updateSwapchain();
         else
@@ -7835,26 +7990,68 @@ bool QmlMainWindow::event(QEvent *event)
                 QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::destroySwapchain, this), Qt::BlockingQueuedConnection);
         break;
     case QEvent::Move:
-        if(!session && isWindowAdjustable())
-            settings->SetGeometry(geometry());
-        else if(session && settings->GetWindowType() == WindowType::AdjustableResolution && isStreamWindowAdjustable())
-            settings->SetStreamGeometry(geometry());
-        updateStatsOverlayGeometry();
+        geometry_save_timer.start();
+        if (stats_overlay_visible)
+            updateStatsOverlayGeometry();
         break;
     case QEvent::Resize:
-        if(!session && isWindowAdjustable())
-            settings->SetGeometry(geometry());
-        else if(session && settings->GetWindowType() == WindowType::AdjustableResolution && isStreamWindowAdjustable())
-            settings->SetStreamGeometry(geometry());
+        geometry_save_timer.start();
         if (isExposed())
             updateSwapchain();
-        updateStatsOverlayGeometry();
+        if (stats_overlay_visible)
+            updateStatsOverlayGeometry();
         break;
     default:
         break;
     }
 
     return ret;
+}
+
+void QmlMainWindow::saveWindowGeometry()
+{
+    geometry_save_timer.stop();
+    // Maximized/fullscreen geometry is not the window's restored size.
+    if (windowState() != Qt::WindowNoState)
+        return;
+    if (!session && isWindowAdjustable())
+        settings->SetGeometry(geometry());
+    else if (session && settings->GetWindowType() == WindowType::AdjustableResolution && isStreamWindowAdjustable())
+        settings->SetStreamGeometry(geometry());
+}
+
+void QmlMainWindow::prepareStreamWindow()
+{
+    if (direct_stream || desktop_window_saved)
+        return;
+    geometry_save_timer.stop();
+    desktop_window_state = windowState();
+    desktop_window_geometry = windowState() == Qt::WindowNoState
+        ? geometry() : settings->GetGeometry();
+    desktop_minimum_size = minimumSize();
+    desktop_maximum_size = maximumSize();
+    desktop_window_saved = true;
+    setWindowAdjustable(false);
+}
+
+void QmlMainWindow::restoreDesktopWindow()
+{
+    geometry_save_timer.stop();
+    // A fixed-size stream clamps maximumSize. Lift that clamp before restoring
+    // the desktop geometry or maximizing the same native window.
+    setMinimumSize(QSize(0, 0));
+    setMaximumSize(desktop_window_saved ? desktop_maximum_size : QSize(16777215, 16777215));
+    showNormal();
+    const QRect restored = desktop_window_saved ? desktop_window_geometry : settings->GetGeometry();
+    if (restored.isValid())
+        setGeometry(restored);
+    setMinimumSize(desktop_window_saved ? desktop_minimum_size : QSize(920, 600));
+    if (desktop_window_saved && desktop_window_state == Qt::WindowMaximized)
+        showMaximized();
+    else if (desktop_window_saved && desktop_window_state == Qt::WindowFullScreen)
+        showFullScreen();
+    desktop_window_saved = false;
+    setWindowAdjustable(true);
 }
 
 QObject *QmlMainWindow::focusObject() const

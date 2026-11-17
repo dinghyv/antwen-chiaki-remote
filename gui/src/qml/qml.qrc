@@ -27,9 +27,14 @@
     <file>desktop/DesktopComboBox.qml</file>
     <file>desktop/DesktopSpinBox.qml</file>
     <file>desktop/DesktopSwitch.qml</file>
+    <file>desktop/DesktopRemoteImage.qml</file>
     <file>desktop/DesktopHomeView.qml</file>
     <file>desktop/DesktopSettingsDialog.qml</file>
     <file>desktop/DesktopGameTrophiesDialog.qml</file>
+    <file>desktop/DesktopStreamOverlayContent.qml</file>
+    <file>desktop/DesktopDisplaySettings.qml</file>
+    <file>desktop/DesktopRendererSettings.qml</file>
+    <file>desktop/DesktopRendererFields.js</file>
     <file>desktop/icons/arrow-left.svg</file>
     <file>desktop/icons/refresh.svg</file>
     <file>desktop/icons/plus.svg</file>
@@ -55,6 +60,11 @@
     <file>desktop/images/sidebar-bg.png</file>
     <file>desktop/images/host-card-ps5.png</file>
     <file>desktop/images/host-card-ps4.png</file>
+    <file>desktop/images/trophy-platinum.png</file>
+    <file>desktop/images/trophy-gold.png</file>
+    <file>desktop/images/trophy-silver.png</file>
+    <file>desktop/images/trophy-bronze.png</file>
+    <file>desktop/images/trophy-hidden.png</file>
     <file>controls/Button.qml</file>
     <file>controls/CheckBox.qml</file>
     <file>controls/ComboBox.qml</file>

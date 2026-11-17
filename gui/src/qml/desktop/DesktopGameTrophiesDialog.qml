@@ -75,6 +75,16 @@ Item {
         }
     }
 
+    function trophyGradeIcon(type) {
+        switch ((type || "").toLowerCase()) {
+        case "platinum": return "qrc:/desktop/images/trophy-platinum.png";
+        case "gold":     return "qrc:/desktop/images/trophy-gold.png";
+        case "silver":   return "qrc:/desktop/images/trophy-silver.png";
+        case "bronze":   return "qrc:/desktop/images/trophy-bronze.png";
+        default:         return "";
+        }
+    }
+
     StackView.onActivated: {
         selectedGroupId = "all";
         statusFilter = "all";
@@ -201,12 +211,11 @@ Item {
                     border.color: "#2d3340"
                     border.width: 1
 
-                    Image {
+                    DesktopRemoteImage {
                         anchors.fill: parent
                         anchors.margins: 2
-                        source: trophyPage.gameInfo.imageUrl || ""
+                        imageUrl: trophyPage.gameInfo.imageUrl || ""
                         fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
                         visible: status === Image.Ready
                     }
 
@@ -318,13 +327,33 @@ Item {
                         }
 
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             visible: (trophyPage.gameInfo.definedTotal || 0) > 0 || trophyPage.rawTrophies.length > 0
 
-                            Text { text: "白金 " + (trophyPage.gameInfo.earnedPlatinum || 0); font.pixelSize: 12; color: "#60a5fa" }
-                            Text { text: "金 " + (trophyPage.gameInfo.earnedGold || 0); font.pixelSize: 12; color: "#fbbf24" }
-                            Text { text: "银 " + (trophyPage.gameInfo.earnedSilver || 0); font.pixelSize: 12; color: "#cbd5e1" }
-                            Text { text: "铜 " + (trophyPage.gameInfo.earnedBronze || 0); font.pixelSize: 12; color: "#d97706" }
+                            Repeater {
+                                model: [
+                                    { icon: "qrc:/desktop/images/trophy-platinum.png", count: trophyPage.gameInfo.earnedPlatinum || 0, color: "#60a5fa" },
+                                    { icon: "qrc:/desktop/images/trophy-gold.png",     count: trophyPage.gameInfo.earnedGold || 0,     color: "#fbbf24" },
+                                    { icon: "qrc:/desktop/images/trophy-silver.png",   count: trophyPage.gameInfo.earnedSilver || 0,   color: "#cbd5e1" },
+                                    { icon: "qrc:/desktop/images/trophy-bronze.png",   count: trophyPage.gameInfo.earnedBronze || 0,   color: "#d97706" }
+                                ]
+                                delegate: RowLayout {
+                                    spacing: 4
+                                    Image {
+                                        source: modelData.icon
+                                        Layout.preferredWidth: 16
+                                        Layout.preferredHeight: 16
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                    }
+                                    Text {
+                                        text: String(modelData.count)
+                                        font.bold: true
+                                        font.pixelSize: 12
+                                        color: modelData.color
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -470,6 +499,7 @@ Item {
                 implicitHeight: Math.max(78, infoCol.implicitHeight + 22)
                 radius: 10
                 readonly property bool isCurrent: trophyList.activeFocus && trophyList.currentIndex === index
+                readonly property bool isHiddenTrophy: Boolean(modelData.trophyHidden)
                 scale: isCurrent ? 1.01 : 1.0
                 Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 color: modelData.earned
@@ -498,12 +528,21 @@ Item {
 
                         Image {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            source: modelData.trophyIconUrl || ""
+                            anchors.margins: 4
+                            visible: trophyRow.isHiddenTrophy
+                            source: "qrc:/desktop/images/trophy-hidden.png"
                             fillMode: Image.PreserveAspectFit
-                            asynchronous: true
+                            smooth: true
+                            opacity: modelData.earned ? 1.0 : 0.65
+                        }
+
+                        DesktopRemoteImage {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            imageUrl: trophyRow.isHiddenTrophy ? "" : (modelData.trophyIconUrl || "")
+                            fillMode: Image.PreserveAspectFit
                             opacity: modelData.earned ? 1.0 : 0.42
-                            visible: status === Image.Ready
+                            visible: !trophyRow.isHiddenTrophy && status === Image.Ready
                         }
                     }
 
@@ -517,26 +556,17 @@ Item {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            Rectangle {
-                                implicitWidth: gradeTxt.implicitWidth + 10
-                                implicitHeight: 20
-                                radius: 4
-                                color: trophyPage.trophyGradeBg(modelData.trophyType)
-                                border.color: trophyPage.trophyGradeColor(modelData.trophyType)
-                                border.width: 1
-
-                                Text {
-                                    id: gradeTxt
-                                    anchors.centerIn: parent
-                                    text: modelData.trophyTypeLabel || modelData.trophyType || ""
-                                    font.bold: true
-                                    font.pixelSize: 10
-                                    color: trophyPage.trophyGradeColor(modelData.trophyType)
-                                }
+                            Image {
+                                source: trophyPage.trophyGradeIcon(modelData.trophyType)
+                                Layout.preferredWidth: 18
+                                Layout.preferredHeight: 18
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                visible: source !== ""
                             }
 
                             Text {
-                                text: modelData.trophyName || "未命名奖杯"
+                                text: trophyRow.isHiddenTrophy ? "隐藏奖杯" : (modelData.trophyName || "未命名奖杯")
                                 font.bold: true
                                 font.pixelSize: 14
                                 color: modelData.earned ? "#f9fafb" : "#cbd5e1"
@@ -545,7 +575,7 @@ Item {
                             }
 
                             Rectangle {
-                                visible: Boolean(modelData.trophyHidden)
+                                visible: trophyRow.isHiddenTrophy
                                 implicitWidth: hidTxt.implicitWidth + 10
                                 implicitHeight: 19
                                 radius: 4
@@ -563,7 +593,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: modelData.trophyDetail || "暂无说明"
+                            text: trophyRow.isHiddenTrophy ? "隐藏奖杯" : (modelData.trophyDetail || "暂无说明")
                             wrapMode: Text.WordWrap
                             font.pixelSize: 12
                             color: modelData.earned ? "#d1d5db" : "#8b949e"

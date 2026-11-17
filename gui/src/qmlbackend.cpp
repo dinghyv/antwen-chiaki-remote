@@ -2552,14 +2552,22 @@ void QmlBackend::applyStartupWindowSizing()
     if (!window)
         return;
 
+    window->prepareStreamWindow();
+
     const auto &connect_info = session_info;
     if (window->windowState() == Qt::WindowFullScreen)
         return;
 
+    window->setMinimumSize(QSize(0, 0));
+    window->setMaximumSize(QSize(16777215, 16777215));
+    window->showNormal();
+
     if(settings->GetWindowType() == WindowType::CustomResolution)
     {
-        window->resize(settings->GetCustomResolutionWidth(), settings->GetCustomResolutionHeight());
-        window->setMaximumSize(QSize(settings->GetCustomResolutionWidth(), settings->GetCustomResolutionHeight()));
+        const QSize customSize(settings->GetCustomResolutionWidth() ? settings->GetCustomResolutionWidth() : 1920,
+                               settings->GetCustomResolutionHeight() ? settings->GetCustomResolutionHeight() : 1080);
+        window->resize(customSize);
+        window->setMaximumSize(customSize);
     }
     else if(settings->GetWindowType() == WindowType::AdjustableResolution)
     {
@@ -3000,6 +3008,15 @@ void QmlBackend::refreshPsnHosts()
     if(settings->GetPsnAuthToken().isEmpty())
         return;
     refreshPsnToken();
+}
+
+void QmlBackend::refreshAllHosts()
+{
+    if (discovery_manager.GetActive()) {
+        discovery_manager.SetActive(false);
+        discovery_manager.SetActive(true);
+    }
+    refreshPsnHosts();
 }
 
 static void collectFocusableItems(QQuickItem *item, QList<QQuickItem*> &out)

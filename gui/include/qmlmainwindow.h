@@ -6,6 +6,7 @@
 #include <QMutex>
 #include <QAtomicInteger>
 #include <QWindow>
+#include <QTimer>
 #include <QQuickWindow>
 #include <QLoggingCategory>
 #include <deque>
@@ -141,6 +142,7 @@ public:
 
     void fullscreenTime();
     void normalTime();
+    void prepareStreamWindow();
 
     bool isStreamWindowAdjustable() { return is_stream_window_adjustable; }
     void setStreamWindowAdjustable(bool adjustable) { is_stream_window_adjustable = adjustable; }
@@ -233,6 +235,17 @@ private:
     void destroySwapchain();
     void resizeSwapchain();
     void updateSwapchain();
+    void saveWindowGeometry();
+    void restoreDesktopWindow();
+    QRect desktop_window_geometry;
+    QSize desktop_minimum_size;
+    QSize desktop_maximum_size;
+    Qt::WindowState desktop_window_state = Qt::WindowNoState;
+    bool desktop_window_saved = false;
+    QTimer geometry_save_timer;
+    QTimer gui_render_timer;
+    qint64 last_gui_render_dispatch_us = 0;
+    bool swapchain_exposed = false;
     void drainRenderThread();
     void sync();
     void beginFrame();
@@ -270,6 +283,11 @@ private:
     void snapshotPendingFrame();
     bool handleShortcut(QKeyEvent *event);
     bool event(QEvent *event) override;
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+    bool pumping_move_events = false;
+    bool native_move_active = false;
+#endif
     QObject *focusObject() const override;
     void updateQueueDepthAverage(int depth);
     void updatePendingFrameAge(double age);

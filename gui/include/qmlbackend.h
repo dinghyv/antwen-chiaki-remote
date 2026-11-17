@@ -249,6 +249,7 @@ public:
     Q_INVOKABLE void switchPsnAccount(const QString &account_id);
     Q_INVOKABLE void removePsnAccount(const QString &account_id);
     Q_INVOKABLE void refreshPsnHosts();
+    Q_INVOKABLE void refreshAllHosts();
     Q_INVOKABLE void refreshPsnPlayHistory(bool force = true);
     Q_INVOKABLE void authorizePsnHistoryWithNpsso(const QString &npsso);
     Q_INVOKABLE void openNpssoLink();

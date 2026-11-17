@@ -20,7 +20,7 @@ constexpr const char *kMobileRedirectUri = "com.scee.psxandroid.scecompcall://re
 constexpr const char *kMobileScope = "psn:mobile.v2.core psn:clientapp";
 constexpr const char *kAuthorizeUrl = "https://ca.account.sony.com/api/authz/v3/oauth/authorize";
 constexpr const char *kTokenUrl = "https://ca.account.sony.com/api/authz/v3/oauth/token";
-constexpr int kTimeoutMs = 15000;
+constexpr int kTimeoutMs = 45000;
 
 QString extractSubFromJwt(const QString &jwt)
 {
@@ -1280,56 +1280,78 @@ void PsnApiClient::fetchFriendsAndPresences(const QString &accountId, const QStr
 				emit friendsReady(est->accountId, out, est->onlineCount);
 			};
 
-			// 1. Batch resolve missing game icons via Catalog v2 concepts endpoint
+			// 1. Batch resolve missing game icons via Catalog v2 concepts endpoint (HK -> US fallback)
+			auto ingestConceptsDoc = [](const QJsonDocument &cDoc, const QStringList &tBatch, QHash<QString, QString> &titleIcons) {
+				auto ingestConcept = [&titleIcons](const QJsonObject &cObj, const QString &explicitTid) {
+					const QString icon = extractConceptIconUrl(cObj);
+					if (icon.isEmpty())
+						return;
+					if (!explicitTid.isEmpty() && !titleIcons.contains(explicitTid))
+						titleIcons.insert(explicitTid, icon);
+					const QJsonArray tids = cObj.value("titleIds").toArray();
+					for (const QJsonValue &tv : tids) {
+						const QString tStr = tv.toString();
+						if (!tStr.isEmpty() && !titleIcons.contains(tStr))
+							titleIcons.insert(tStr, icon);
+					}
+				};
+				if (cDoc.isArray()) {
+					const QJsonArray arr = cDoc.array();
+					for (int k = 0; k < arr.size(); ++k) {
+						if (arr[k].isObject())
+							ingestConcept(arr[k].toObject(), k < tBatch.size() ? tBatch.at(k) : QString());
+					}
+				} else if (cDoc.isObject()) {
+					const QJsonObject root = cDoc.object();
+					const QJsonArray arr = root.value("concepts").toArray();
+					for (const QJsonValue &v : arr) {
+						if (v.isObject())
+							ingestConcept(v.toObject(), QString());
+					}
+					const QJsonObject conceptsMap = root.value("concepts").toObject();
+					const QJsonObject tidMap = root.value("titleIdsMap").toObject();
+					for (auto it = tidMap.constBegin(); it != tidMap.constEnd(); ++it) {
+						const QString cid = it.value().toString();
+						if (!cid.isEmpty() && conceptsMap.value(cid).isObject())
+							ingestConcept(conceptsMap.value(cid).toObject(), it.key());
+					}
+					for (const QString &tid : tBatch) {
+						if (root.value(tid).isObject())
+							ingestConcept(root.value(tid).toObject(), tid);
+					}
+				}
+			};
+
 			for (int cStart = 0; cStart < missingIconTitleIds.size(); cStart += 15) {
 				const QStringList tBatch = missingIconTitleIds.mid(cStart, 15);
 				const QString conceptUrl = QStringLiteral(
 				    "https://m.np.playstation.com/api/catalog/v2/titles/%1/concepts?age=99&country=HK&language=zh-Hans")
 				                               .arg(QString::fromLatin1(QUrl::toPercentEncoding(tBatch.join(','))));
 				est->pending++;
-				sendGetJson(conceptUrl, accessToken, [this, est, tBatch, finishPhase2](bool cOk, int, const QJsonDocument &cDoc, const QString &) {
+				sendGetJson(conceptUrl, accessToken, [this, est, tBatch, accessToken, ingestConceptsDoc, finishPhase2](bool cOk, int, const QJsonDocument &cDoc, const QString &) {
 					if (est->gen != friends_gen_)
 						return;
-					if (cOk) {
-						auto ingestConcept = [est](const QJsonObject &cObj, const QString &explicitTid) {
-							const QString icon = extractConceptIconUrl(cObj);
-							if (icon.isEmpty())
-								return;
-							if (!explicitTid.isEmpty() && !est->titleIcons.contains(explicitTid))
-								est->titleIcons.insert(explicitTid, icon);
-							const QJsonArray tids = cObj.value("titleIds").toArray();
-							for (const QJsonValue &tv : tids) {
-								const QString tStr = tv.toString();
-								if (!tStr.isEmpty() && !est->titleIcons.contains(tStr))
-									est->titleIcons.insert(tStr, icon);
-							}
-						};
+					if (cOk)
+						ingestConceptsDoc(cDoc, tBatch, est->titleIcons);
 
-						if (cDoc.isArray()) {
-							const QJsonArray arr = cDoc.array();
-							for (int k = 0; k < arr.size(); ++k) {
-								if (arr[k].isObject())
-									ingestConcept(arr[k].toObject(), k < tBatch.size() ? tBatch.at(k) : QString());
-							}
-						} else if (cDoc.isObject()) {
-							const QJsonObject root = cDoc.object();
-							const QJsonArray arr = root.value("concepts").toArray();
-							for (const QJsonValue &v : arr) {
-								if (v.isObject())
-									ingestConcept(v.toObject(), QString());
-							}
-							const QJsonObject conceptsMap = root.value("concepts").toObject();
-							const QJsonObject tidMap = root.value("titleIdsMap").toObject();
-							for (auto it = tidMap.constBegin(); it != tidMap.constEnd(); ++it) {
-								const QString cid = it.value().toString();
-								if (!cid.isEmpty() && conceptsMap.value(cid).isObject())
-									ingestConcept(conceptsMap.value(cid).toObject(), it.key());
-							}
-							for (const QString &tid : tBatch) {
-								if (root.value(tid).isObject())
-									ingestConcept(root.value(tid).toObject(), tid);
-							}
-						}
+					QStringList stillMissing;
+					for (const QString &tid : tBatch) {
+						if (!est->titleIcons.contains(tid))
+							stillMissing.append(tid);
+					}
+					if (!stillMissing.isEmpty()) {
+						const QString usUrl = QStringLiteral(
+						    "https://m.np.playstation.com/api/catalog/v2/titles/%1/concepts?age=99&country=US&language=en")
+						                          .arg(QString::fromLatin1(QUrl::toPercentEncoding(stillMissing.join(','))));
+						sendGetJson(usUrl, accessToken, [this, est, stillMissing, ingestConceptsDoc, finishPhase2](bool uOk, int, const QJsonDocument &uDoc, const QString &) {
+							if (est->gen != friends_gen_)
+								return;
+							if (uOk)
+								ingestConceptsDoc(uDoc, stillMissing, est->titleIcons);
+							est->pending--;
+							finishPhase2();
+						});
+						return;
 					}
 					est->pending--;
 					finishPhase2();

@@ -12,8 +12,9 @@ Item {
     id: root
     property list<Item> restoreFocusItems
     property bool initialAsk: false
-    readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
+    readonly property bool preferSeparateStreamSettingsWindows: false
     property bool useSeparateStreamSettingsWindows: false
+    readonly property bool streamSettingsOpen: displaySettingsRect.opacity > 0 || placeboSettingsRect.opacity > 0 || colorMappingSettingsRect.opacity > 0
     Material.theme: Material.Dark
     Material.accent: "#00a7ff"
 
@@ -55,16 +56,10 @@ Item {
         if (loader.status === Loader.Ready) {
             if (placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
                 closeDialog();
-            displaySettingsRect.opacity = 0.85;
+            displaySettingsRect.opacity = 1.0;
             grabInput(loader);
-            if (!loader.item.restoreFocusItem) {
-                let item = loader.item.mainItem.nextItemInFocusChain();
-                if (item)
-                    item.forceActiveFocus(Qt.TabFocusReason);
-            } else {
-                loader.item.restoreFocusItem.forceActiveFocus(Qt.TabFocusReason);
-                loader.item.restoreFocusItem = null;
-            }
+            loader.item.focusInitialItem();
+            Chiaki.window.requestOverlayUpdate();
         }
     }
 
@@ -75,16 +70,10 @@ Item {
         if (loader.status === Loader.Ready) {
             if (placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
                 closeDialog();
-            placeboSettingsRect.opacity = 0.85;
+            placeboSettingsRect.opacity = 1.0;
             grabInput(loader);
-            if (!loader.item.restoreFocusItem) {
-                let item = loader.item.mainItem.nextItemInFocusChain();
-                if (item)
-                    item.forceActiveFocus(Qt.TabFocusReason);
-            } else {
-                loader.item.restoreFocusItem.forceActiveFocus(Qt.TabFocusReason);
-                loader.item.restoreFocusItem = null;
-            }
+            loader.item.focusInitialItem();
+            Chiaki.window.requestOverlayUpdate();
         }
     }
 
@@ -318,11 +307,8 @@ Item {
         id: placeboSettingsRect
         opacity: 0.0
         visible: opacity && !useSeparateStreamSettingsWindows
-        height: 650
-        width: 1100
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        color: Material.background
+        anchors.fill: parent
+        color: "transparent"
         Loader {
             anchors.fill: parent
             id: placeboSettingsLoader
@@ -357,11 +343,8 @@ Item {
         id: displaySettingsRect
         opacity: 0.0
         visible: opacity && !useSeparateStreamSettingsWindows
-        height: 450
-        width: 720
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        color: Material.background
+        anchors.fill: parent
+        color: "transparent"
         Loader {
             anchors.fill: parent
             id: displaySettingsLoader
@@ -596,9 +579,9 @@ Item {
         onLoaded: root.openPreparedSettings()
     }
     Component { id: desktopSettingsDialogComponent; DesktopSettingsDialog { } }
-    Component { id: displaySettingsDialogComponent; RootViews.DisplaySettingsDialog { } }
-    Component { id: placeboSettingsDialogComponent; RootViews.PlaceboSettingsDialog { } }
-    Component { id: placeboColorMappingDialogComponent; RootViews.PlaceboColorMappingDialog { } }
+    Component { id: displaySettingsDialogComponent; DesktopDisplaySettings { } }
+    Component { id: placeboSettingsDialogComponent; DesktopRendererSettings { } }
+    Component { id: placeboColorMappingDialogComponent; DesktopRendererSettings { currentCategory: 8 } }
     Component { id: profileDialogComponent; RootViews.ProfileDialog { } }
     Component { id: consolePinDialogComponent; RootViews.ConsolePinDialog { } }
     Component { id: steamShortcutDialogComponent; RootViews.SteamShortcutDialog { } }

@@ -7,16 +7,21 @@ import QtQuick.Window
 import org.streetpea.chiaking
 
 import "controls" as C
+import "desktop" as DesktopUI
 
 Item {
     id: view
 
     readonly property var hostWindow: view.Window.window
+    readonly property var nativeHostWindow: Chiaki.window
     property bool sessionError: false
     property bool sessionLoading: true
     property list<Item> restoreFocusItems
-    readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
-    readonly property int streamMenuHeight: 200
+    readonly property bool useSeparateMenuWindow: false
+    readonly property int streamMenuHeight: Math.min(
+        Math.max(150, inlineMenuContent.item ? inlineMenuContent.item.preferredOverlayHeight : 168),
+        Math.round(Math.max(240, view.height) * 0.6)
+    )
     readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
@@ -29,6 +34,8 @@ Item {
     property int separateDialogY: 0
     property bool sessionStopDialogActive: false
     property bool sessionPinDialogActive: false
+    readonly property bool streamSettingsOpen: root["streamSettingsOpen"] === true
+    onStreamSettingsOpenChanged: view.updateOverlayInteractionActive()
 
     function grabInput(item) {
         Chiaki.window.grabInput();
@@ -45,29 +52,31 @@ Item {
     }
 
     function updateSeparateMenuGeometry() {
-        if (!hostWindow)
+        const win = nativeHostWindow;
+        if (!win)
             return;
-        const topLeft = view.mapToGlobal(0, 0);
         if (useSeparateMenuWindow) {
-            separateMenuX = Math.round(topLeft.x);
-            separateMenuY = Math.round(topLeft.y + view.height - streamMenuHeight);
-            separateMenuWidth = Math.round(view.width);
-            separateStatsX = Math.round(topLeft.x);
-            separateStatsY = Math.round(topLeft.y);
-            separateStatsWidth = Math.round(view.width);
-            separateStatsHeight = Math.round(view.height);
+            separateMenuX = Math.round(win.x);
+            separateMenuY = Math.round(win.y + win.height - streamMenuHeight);
+            separateMenuWidth = Math.round(win.width);
+            separateStatsX = Math.round(win.x);
+            separateStatsY = Math.round(win.y);
+            separateStatsWidth = Math.round(win.width);
+            separateStatsHeight = Math.round(win.height);
         }
     }
 
     function updateSeparateDialogGeometry(width, height) {
-        if (!useSeparateMenuWindow || !hostWindow)
+        const win = nativeHostWindow;
+        if (!useSeparateMenuWindow || !win)
             return;
-        separateDialogX = Math.round(hostWindow.x + (hostWindow.width - width) / 2);
-        separateDialogY = Math.round(hostWindow.y + (hostWindow.height - height) / 2);
+        separateDialogX = Math.round(win.x + (win.width - width) / 2);
+        separateDialogY = Math.round(win.y + (win.height - height) / 2);
     }
 
     function updateOverlayInteractionActive() {
         Chiaki.window.setOverlayInteractionActive(
+            streamSettingsOpen ||
             menuController.open ||
             menuController.closing ||
             sessionStopDialogActive ||
@@ -97,10 +106,11 @@ Item {
     }
     onWidthChanged: updateSeparateMenuGeometry()
     onHeightChanged: updateSeparateMenuGeometry()
+    onStreamMenuHeightChanged: updateSeparateMenuGeometry()
     onUseSeparateMenuWindowChanged: updateSeparateMenuGeometry()
 
     Connections {
-        target: view.hostWindow
+        target: view.nativeHostWindow
         function onXChanged() { view.updateSeparateMenuGeometry() }
         function onYChanged() { view.updateSeparateMenuGeometry() }
         function onWidthChanged() { view.updateSeparateMenuGeometry() }
@@ -110,23 +120,21 @@ Item {
 
     QtObject {
         id: menuController
+        objectName: "streamMenuController"
         property bool closing: false
         property bool open: false
 
-        property real lastToggleTime: 0
         function toggle() {
-            var now = Date.now();
-            if (now - lastToggleTime < 200)
-                return;
-            lastToggleTime = now;
             if (open)
                 close();
             else {
-                if (useSeparateMenuWindow) {
-                    view.updateSeparateMenuGeometry();
-                    view.grabInput(null);
-                }
+                closing = false;
+                view.grabInput(null);
                 open = true;
+                Qt.callLater(() => {
+                    if (open && inlineMenuContent.item)
+                        inlineMenuContent.item.initialFocusItem.forceActiveFocus(Qt.TabFocusReason);
+                });
             }
             view.updateOverlayInteractionActive();
         }
@@ -452,416 +460,38 @@ Item {
     Component {
         id: menuContentComponent
 
-        Item {
-            property Item initialFocusItem: closeButton
+        DesktopUI.DesktopStreamOverlayContent {
             anchors.fill: parent
-
-            Canvas {
-                anchors.fill: parent
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onPaint: {
-                    let ctx = getContext("2d");
-                    let gradient = ctx.createLinearGradient(0, 0, 0, height);
-                    gradient.addColorStop(0.0, Qt.rgba(0.0, 0.0, 0.0, 0.0));
-                    gradient.addColorStop(0.7, Qt.rgba(0.5, 0.5, 0.5, 0.7));
-                    gradient.addColorStop(1.0, Qt.rgba(0.5, 0.5, 0.5, 0.9));
-                    ctx.fillStyle = gradient;
-                    ctx.fillRect(0, 0, width, height);
-                }
+            onCloseRequested: menuController.close()
+            onDisplaySettingsRequested: {
+                menuController.close();
+                root.openDisplaySettings();
             }
-
-            RowLayout {
-                anchors {
-                    left: parent.left
-                    bottom: parent.bottom
-                    leftMargin: 30
-                    bottomMargin: 40
-                }
-                spacing: 0
-
-                ToolButton {
-                    id: closeButton
-                    Layout.rightMargin: 20
-                    text: "×"
-                    padding: 10
-                    font.pixelSize: 50
-                    down: activeFocus
-                    onClicked: {
-                        if (Chiaki.session)
-                            Chiaki.window.close();
-                        else
-                            root.showMainView();
-                    }
-                    KeyNavigation.right: volumeSlider
-                    Keys.onReturnPressed: clicked()
-                    Keys.onEscapePressed: menuController.close()
-                }
-
-            ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: 10
+            onPlaceboSettingsRequested: {
+                menuController.close();
+                root.openPlaceboSettings();
             }
-
-            Slider {
-                id: volumeSlider
-                Layout.rightMargin: 20
-                orientation: Qt.Vertical
-                from: 0
-                to: 128
-                Layout.preferredHeight: 100
-                padding: 10
-                stepSize: 1
-                value: Chiaki.settings.audioVolume
-                onMoved: Chiaki.settings.audioVolume = value
-                KeyNavigation.left: closeButton
-                KeyNavigation.right: muteButton
-                Keys.onEscapePressed: menuController.close()
-                Label {
-                    anchors {
-                        top: parent.bottom
-                        horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
-                    }
-                    text: {
-                        ((parent.value / 128.0) * 100).toFixed(0) + qsTr("% Volume")
-                    }
-                }
-            }
-
-            ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
-            }
-
-            ToolButton {
-                id: muteButton
-                Layout.rightMargin: 20
-                text: qsTr("Mic")
-                padding: 10
-                checkable: true
-                enabled: Chiaki.session && Chiaki.session.connected
-                checked: Chiaki.session && !Chiaki.session.muted
-                onToggled: Chiaki.session.muted = !Chiaki.session.muted
-                KeyNavigation.left: volumeSlider
-                KeyNavigation.right: zoomButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: zoomButton
-                text: qsTr("Zoom")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom
-                onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Zoom
-                KeyNavigation.left: muteButton
-                KeyNavigation.right: {
-                    if(Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom)
-                        zoomFactor
-                    else
-                        stretchButton
-                }
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            Slider {
-                id: zoomFactor
-                orientation: Qt.Vertical
-                from: -1
-                to: 4
-                Layout.preferredHeight: 100
-                stepSize: 0.01
-                visible: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom
-                value: Chiaki.window.ZoomFactor
-                onMoved: {
-                    Chiaki.window.ZoomFactor = value
-                    Chiaki.settings.sZoomFactor = value
-                }
-                Label {
-                    anchors {
-                        top: parent.bottom
-                        horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
-                    }
-                    text: {
-                        if(parent.value === -1)
-                            qsTr("No Black Bars")
-                        else if(parent.value >= 0)
-                            qsTr((parent.value + 1).toFixed(2)) + qsTr(" x")
-                        else
-                            qsTr(parent.value.toFixed(2)) + qsTr(" x")
-                    }
-
-                }
-            }
-
-            ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
-            }
-
-            ToolButton {
-                id: stretchButton
-                Layout.rightMargin: 50
-                text: qsTr("Stretch")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch
-                onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Stretch
-                KeyNavigation.left: {
-                    if(Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom)
-                        zoomFactor
-                    else
-                        zoomButton
-                }
-                KeyNavigation.right: defaultButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: defaultButton
-                text: qsTr("Default")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Default
-                onToggled: {
-                    Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.Default
-                    Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.Default
-                }
-                KeyNavigation.left: stretchButton
-                KeyNavigation.right: highQualityButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
-            }
-
-            ToolButton {
-                id: highQualityButton
-                text: qsTr("High Quality")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQuality
-                onToggled: {
-                    Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.HighQuality
-                    Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.HighQuality
-                }
-                KeyNavigation.left: defaultButton
-                KeyNavigation.right: highQualitySpatialButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: highQualitySpatialButton
-                text: qsTr("HQ + Spatial")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualitySpatial
-                onToggled: {
-                    Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.HighQualitySpatial
-                    Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.HighQualitySpatial
-                }
-                KeyNavigation.left: highQualityButton
-                KeyNavigation.right: highQualityAdvancedSpatialButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: highQualityAdvancedSpatialButton
-                text: qsTr("HQ + Adv Spatial")
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualityAdvancedSpatial
-                onToggled: {
-                    Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.HighQualityAdvancedSpatial
-                    Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.HighQualityAdvancedSpatial
-                }
-                KeyNavigation.left: highQualitySpatialButton
-                KeyNavigation.right: customButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
-            }
-
-            ToolButton {
-                id: customButton
-                text: qsTr("Custom")
-                Layout.rightMargin: 40
-                padding: 10
-                checkable: true
-                checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
-                onToggled: {
-                    Chiaki.window.videoPreset = ChiakiWindow.VideoPreset.Custom
-                    Chiaki.settings.videoPreset = ChiakiWindow.VideoPreset.Custom
-                }
-                KeyNavigation.left: highQualityAdvancedSpatialButton
-                KeyNavigation.right: displaySettingsButton
-                Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: displaySettingsButton
-                text: qsTr("Display")
-                padding: 10
-                checkable: false
-                icon.source: "qrc:/icons/settings-20px.svg";
-                onClicked: root.openDisplaySettings()
-                KeyNavigation.left: customButton
-                KeyNavigation.right: {
-                    if(Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom)
-                        placeboSettingsButton;
-                    else
-                        displaySettingsButton;
-                }
-                Keys.onReturnPressed: {
-                    menuController.close();
-                    clicked();
-                }
-                Keys.onEscapePressed: menuController.close()
-            }
-
-            ToolButton {
-                id: placeboSettingsButton
-                text: qsTr("Placebo")
-                icon.source: "qrc:/icons/settings-20px.svg";
-                padding: 10
-                checkable: false
-                onClicked: root.openPlaceboSettings()
-                KeyNavigation.left: displaySettingsButton
-                visible: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
-                Keys.onReturnPressed: {
-                    menuController.close();
-                    clicked();
-                }
-                Keys.onEscapePressed: menuController.close()
-            }
-            }
-
-            Label {
-                anchors {
-                    right: consoleNameLabel.right
-                    bottom: consoleNameLabel.top
-                    bottomMargin: 5
-
-                }
-                text: "Mbps"
-                font.pixelSize: 18
-                visible: Chiaki.session
-
-                Label {
-                    anchors {
-                        right: parent.left
-                        baseline: parent.baseline
-                        rightMargin: 5
-                    }
-                        text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
-                    color: Material.accent
-                    font.bold: true
-                    font.pixelSize: 28
-                }
-            }
-
-            Label {
-                id: consoleNameLabel
-                anchors {
-                    right: parent.right
-                    verticalCenter: parent.verticalCenter
-                    rightMargin: 30
-                }
-                text: {
-                    if (!Chiaki.session)
-                        return "";
-                    if (Chiaki.session.connected)
-                        return qsTr("Connected to <b>%1</b>").arg(Chiaki.settings.streamerMode ? "hidden" : Chiaki.session.host);
-                    return qsTr("Connecting to <b>%1</b>").arg(Chiaki.settings.streamerMode ? "hidden" : Chiaki.session.host);
-                }
-
-                RowLayout {
-                    anchors {
-                        right: parent.right
-                        top: parent.bottom
-                        topMargin: 12
-                    }
-
-                    Label {
-                        text: qsTr("packet loss")
-                        font.pixelSize: 15
-                        opacity: parent.visible && Chiaki.session ? 1.0 : 0.0
-                        visible: opacity
-
-                        Behavior on opacity { NumberAnimation { duration: 250 } }
-
-                        Label {
-                            anchors {
-                                right: parent.left
-                                baseline: parent.baseline
-                                rightMargin: 5
-                            }
-                            text: visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
-                            color: "#ef9a9a" // Material.Red
-                            font.bold: true
-                            font.pixelSize: 18
-                        }
-                    }
-
-                    Label {
-                        Layout.leftMargin: droppedFramesLabel.width + 6
-                        text: qsTr("dropped frames")
-                        font.pixelSize: 15
-                        opacity: parent.visible && Chiaki.window.droppedFrames ? 1.0 : 0.0
-                        visible: opacity
-
-                        Behavior on opacity { NumberAnimation { duration: 250 } }
-
-                        Label {
-                            id: droppedFramesLabel
-                            anchors {
-                                right: parent.left
-                                baseline: parent.baseline
-                                rightMargin: 5
-                            }
-                            text: visible ? Chiaki.window.droppedFrames : ""
-                            color: "#ef9a9a" // Material.Red
-                            font.bold: true
-                            font.pixelSize: 18
-                        }
-                    }
-                }
-            }
+            onMainViewRequested: root.showMainView()
         }
     }
 
     Item {
         id: menuView
+        objectName: "streamMenuOverlay"
         anchors {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
         }
         height: streamMenuHeight
-        y: menuController.open ? parent.height - height : parent.height
+        property real reveal: menuController.open ? 1 : 0
+        transform: Translate { y: menuView.height * (1 - menuView.reveal) }
         visible: !useSeparateMenuWindow && (menuController.open || menuController.closing)
         enabled: !useSeparateMenuWindow && menuController.open
-        onVisibleChanged: {
-            if (visible)
-                view.grabInput(inlineMenuContent.item ? inlineMenuContent.item.initialFocusItem : null);
-        }
+        Keys.onEscapePressed: menuController.close()
+        Keys.onMenuPressed: menuController.close()
 
-        Behavior on y {
+        Behavior on reveal {
             NumberAnimation {
                 id: inlineMenuAnimation
                 duration: 250
@@ -879,33 +509,6 @@ Item {
             anchors.fill: parent
             active: !useSeparateMenuWindow
             sourceComponent: menuContentComponent
-        }
-    }
-
-    StreamMenuWindow {
-        id: separateMenuWindow
-        transientParent: view.hostWindow
-        x: separateMenuX
-        y: menuController.open ? separateMenuY : separateMenuY + streamMenuHeight
-        width: separateMenuWidth > 0 ? separateMenuWidth : view.width
-        height: streamMenuHeight
-        open: useSeparateMenuWindow && menuController.open
-        closing: useSeparateMenuWindow && menuController.closing
-        onCloseRequested: menuController.close()
-        onDisplaySettingsRequested: {
-            menuController.close();
-            root.openDisplaySettings();
-        }
-        onPlaceboSettingsRequested: {
-            menuController.close();
-            root.openPlaceboSettings();
-        }
-        onMainViewRequested: root.showMainView()
-        onCloseAnimationFinished: {
-            if (view.hostWindow)
-                view.hostWindow.requestActivate();
-            menuController.closing = false;
-            view.updateOverlayInteractionActive();
         }
     }
 
@@ -998,7 +601,7 @@ Item {
         visible: false
         flags: Qt.Dialog | Qt.FramelessWindowHint
         color: "transparent"
-        transientParent: view.hostWindow
+        transientParent: view.nativeHostWindow
         modality: Qt.ApplicationModal
         x: separateDialogX
         y: separateDialogY
@@ -1133,7 +736,7 @@ Item {
         visible: false
         flags: Qt.Dialog | Qt.FramelessWindowHint
         color: "transparent"
-        transientParent: view.hostWindow
+        transientParent: view.nativeHostWindow
         modality: Qt.ApplicationModal
         x: separateDialogX
         y: separateDialogY
@@ -1280,6 +883,11 @@ Item {
         }
 
         function onMenuRequested() {
+            if (view.streamSettingsOpen) {
+                root.closeDialog();
+                Chiaki.window.requestOverlayUpdate();
+                return;
+            }
             if (sessionPinDialog.opened || sessionStopDialog.opened || separateSessionPinWindow.visible || separateSessionStopWindow.visible)
                 return;
             menuController.toggle();

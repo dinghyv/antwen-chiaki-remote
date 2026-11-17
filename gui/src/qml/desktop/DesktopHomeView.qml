@@ -20,6 +20,8 @@ Item {
     property string historySortBy: "recent" // recent | playtime
     property string friendsFilter: "ALL" // ALL | ONLINE | IN_GAME | JOINABLE
     property string friendsSearch: ""
+    onFriendsFilterChanged: friendsFlick.contentY = 0
+    onFriendsSearchChanged: friendsFlick.contentY = 0
     property int menuHostIndex: -1
     property var menuHostData: null
     property real menuX: 0
@@ -521,6 +523,65 @@ Item {
                             }
                         }
                     }
+
+                    Rectangle {
+                        id: settingsNavItem
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+                        radius: 10
+                        activeFocusOnTab: true
+                        transformOrigin: Item.Center
+
+                        property bool navPress: false
+                        scale: navPress ? 0.97 : (activeFocus ? 1.025 : (settingsNavHover.hovered ? 1.015 : 1.0))
+                        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                        color: settingsNavHover.hovered ? "#2c1e3a6e" : "transparent"
+                        border.width: activeFocus ? 2 : 0
+                        border.color: activeFocus ? "#bae6fd" : "transparent"
+
+                        HoverHandler { id: settingsNavHover; cursorShape: Qt.PointingHandCursor }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onPressed: settingsNavItem.navPress = true
+                            onReleased: settingsNavItem.navPress = false
+                            onCanceled: settingsNavItem.navPress = false
+                            onClicked: root.showSettingsDialog(0)
+                        }
+
+                        Keys.onReturnPressed: (event) => {
+                            root.showSettingsDialog(0);
+                            event.accepted = true;
+                        }
+                        Keys.onSpacePressed: (event) => {
+                            root.showSettingsDialog(0);
+                            event.accepted = true;
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            Image {
+                                source: "qrc:/desktop/icons/settings.svg"
+                                sourceSize: Qt.size(17, 17)
+                                Layout.preferredWidth: 17
+                                Layout.preferredHeight: 17
+                                opacity: 0.72
+                            }
+
+                            Text {
+                                text: "设置"
+                                font.pixelSize: 13
+                                color: "#cbd5e1"
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
                 }
 
                 // Middle PlayStation Shapes Watermark (breathing softly like PS5)
@@ -640,13 +701,12 @@ Item {
                             border.width: 1
                             border.color: "#38bdf8"
 
-                            Image {
+                            DesktopRemoteImage {
                                 id: bottomAvatarImg
                                 anchors.fill: parent
                                 anchors.margins: 1
-                                source: homeView.activeAccount ? (homeView.activeAccount.avatar_url || "") : ""
+                                imageUrl: homeView.activeAccount ? (homeView.activeAccount.avatar_url || "") : ""
                                 fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
                                 visible: status === Image.Ready
                             }
 
@@ -880,9 +940,9 @@ Item {
                             visible: homeView.activeNavTab === 0
                             text: "刷新"
                             iconSource: "qrc:/desktop/icons/refresh.svg"
-                            enabled: !Chiaki.updatingPsnHosts && Chiaki.psnAccounts.length > 0
+                            enabled: !Chiaki.updatingPsnHosts
                             hPadding: 14
-                            onClicked: Chiaki.refreshPsnHosts()
+                            onClicked: Chiaki.refreshAllHosts()
                         }
 
                         DesktopButton {
@@ -891,13 +951,6 @@ Item {
                             iconSource: "qrc:/desktop/icons/plus.svg"
                             hPadding: 14
                             onClicked: root.showManualHostDialog()
-                        }
-
-                        DesktopButton {
-                            text: "设置"
-                            iconSource: "qrc:/desktop/icons/settings.svg"
-                            hPadding: 14
-                            onClicked: root.showSettingsDialog(0)
                         }
                     }
 
@@ -922,9 +975,12 @@ Item {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
+                    contentHeight: homeCol.implicitHeight
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                     ColumnLayout {
+                        id: homeCol
                         width: homeScroll.availableWidth
                         spacing: 18
 
@@ -1299,10 +1355,30 @@ Item {
                                             }
                                         }
 
-                                        Text { text: "白金 " + (Chiaki.psnTrophySummary.platinum || 0); font.pixelSize: 11; color: "#7dd3fc" }
-                                        Text { text: "金 " + (Chiaki.psnTrophySummary.gold || 0); font.pixelSize: 11; color: "#fbbf24" }
-                                        Text { text: "银 " + (Chiaki.psnTrophySummary.silver || 0); font.pixelSize: 11; color: "#e2e8f0" }
-                                        Text { text: "铜 " + (Chiaki.psnTrophySummary.bronze || 0); font.pixelSize: 11; color: "#f59e0b" }
+                                        Repeater {
+                                            model: [
+                                                { icon: "qrc:/desktop/images/trophy-platinum.png", count: Chiaki.psnTrophySummary.platinum || 0, color: "#7dd3fc" },
+                                                { icon: "qrc:/desktop/images/trophy-gold.png",     count: Chiaki.psnTrophySummary.gold || 0,     color: "#fbbf24" },
+                                                { icon: "qrc:/desktop/images/trophy-silver.png",   count: Chiaki.psnTrophySummary.silver || 0,   color: "#e2e8f0" },
+                                                { icon: "qrc:/desktop/images/trophy-bronze.png",   count: Chiaki.psnTrophySummary.bronze || 0,   color: "#f59e0b" }
+                                            ]
+                                            delegate: RowLayout {
+                                                spacing: 3
+                                                Image {
+                                                    source: modelData.icon
+                                                    Layout.preferredWidth: 14
+                                                    Layout.preferredHeight: 14
+                                                    fillMode: Image.PreserveAspectFit
+                                                    smooth: true
+                                                }
+                                                Text {
+                                                    text: String(modelData.count)
+                                                    font.bold: true
+                                                    font.pixelSize: 11
+                                                    color: modelData.color
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1600,12 +1676,11 @@ Item {
                                                     border.color: "#2b4675"
                                                     clip: true
 
-                                                    Image {
+                                                    DesktopRemoteImage {
                                                         anchors.fill: parent
                                                         anchors.margins: 1
-                                                        source: modelData.imageUrl || ""
+                                                        imageUrl: modelData.imageUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
-                                                        asynchronous: true
                                                         visible: status === Image.Ready
                                                     }
                                                 }
@@ -1683,11 +1758,22 @@ Item {
 
                                                             Item { Layout.fillWidth: true }
 
-                                                            Text {
+                                                            RowLayout {
                                                                 visible: (modelData.earnedPlatinum || 0) > 0
-                                                                text: "白金 " + modelData.earnedPlatinum
-                                                                font.pixelSize: 10
-                                                                color: "#60a5fa"
+                                                                spacing: 3
+                                                                Image {
+                                                                    source: "qrc:/desktop/images/trophy-platinum.png"
+                                                                    Layout.preferredWidth: 13
+                                                                    Layout.preferredHeight: 13
+                                                                    fillMode: Image.PreserveAspectFit
+                                                                    smooth: true
+                                                                }
+                                                                Text {
+                                                                    text: String(modelData.earnedPlatinum)
+                                                                    font.bold: true
+                                                                    font.pixelSize: 10
+                                                                    color: "#60a5fa"
+                                                                }
                                                             }
                                                         }
 
@@ -1727,16 +1813,38 @@ Item {
                 // ========================================================
                 // Tab 2: PSN Friends & Live Activity View
                 // ========================================================
-                ScrollView {
+                Flickable {
+                    id: friendsFlick
                     visible: homeView.activeNavTab === 2
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    contentWidth: availableWidth
-                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    contentWidth: width
+                    contentHeight: friendsCol.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: true
+
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                    }
+
+                    WheelHandler {
+                        target: null
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: (wheel) => {
+                            const maxY = Math.max(0, friendsFlick.contentHeight - friendsFlick.height);
+                            if (maxY <= 0)
+                                return;
+                            const dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : (wheel.angleDelta.y / 120.0) * 96;
+                            friendsFlick.contentY = Math.max(0, Math.min(maxY, friendsFlick.contentY - dy));
+                            wheel.accepted = true;
+                        }
+                    }
 
                     ColumnLayout {
-                        width: parent.width
+                        id: friendsCol
+                        width: friendsFlick.width
                         spacing: 16
 
                         Item { implicitHeight: 4 }
@@ -2104,12 +2212,11 @@ Item {
                                                     border.color: friendCard.isOnline ? "#22c55e" : "#334155"
                                                     clip: true
 
-                                                    Image {
+                                                    DesktopRemoteImage {
                                                         id: friendAvatarImg
                                                         anchors.fill: parent
-                                                        source: friendCard.modelData.avatarUrl || ""
+                                                        imageUrl: friendCard.modelData.avatarUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
-                                                        asynchronous: true
                                                         visible: status === Image.Ready
                                                     }
 
@@ -2222,12 +2329,11 @@ Item {
                                                         border.color: friendGameIconImg.status === Image.Ready ? "#254980" : "#2e5cab"
                                                         clip: true
 
-                                                        Image {
+                                                        DesktopRemoteImage {
                                                             id: friendGameIconImg
                                                             anchors.fill: parent
-                                                            source: friendCard.modelData.gameIconUrl || ""
+                                                            imageUrl: friendCard.modelData.gameIconUrl || ""
                                                             fillMode: Image.PreserveAspectCrop
-                                                            asynchronous: true
                                                             visible: status === Image.Ready
                                                         }
 
@@ -2360,15 +2466,19 @@ Item {
                 // Tab 3: PSN Accounts & Sync Management View
                 // ========================================================
                 ScrollView {
+                    id: accountsScroll
                     visible: homeView.activeNavTab === 3
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
+                    contentHeight: accountsCol.implicitHeight
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                     ColumnLayout {
-                        width: parent.width
+                        id: accountsCol
+                        width: accountsScroll.availableWidth
                         spacing: 16
 
                         Item { implicitHeight: 4 }
@@ -2420,13 +2530,12 @@ Item {
                                         border.color: "#38bdf8"
                                         border.width: 1
 
-                                        Image {
+                                        DesktopRemoteImage {
                                             id: tab2AvImg
                                             anchors.fill: parent
                                             anchors.margins: 1
-                                            source: modelData.avatar_url || ""
+                                            imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
                                             visible: status === Image.Ready
                                         }
 
@@ -2616,13 +2725,12 @@ Item {
                             radius: 6
                             color: "#0070f3"
 
-                            Image {
+                            DesktopRemoteImage {
                                 id: popAv
                                 anchors.fill: parent
                                 anchors.margins: 1
-                                source: modelData.avatar_url || ""
+                                imageUrl: modelData.avatar_url || ""
                                 fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
                                 visible: status === Image.Ready
                             }
 

@@ -409,7 +409,9 @@ Item {
                 anchors.fill: parent
                 clip: true
                 contentWidth: availableWidth
+                contentHeight: settingsForm.implicitHeight
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                 ColumnLayout {
                     id: settingsForm
@@ -454,6 +456,38 @@ Item {
                                     model: ["按串流分辨率调整", "自定义固定尺寸", "可自由拖动缩放窗口", "全屏模式", "画面缩放填充 (Zoom)", "画面拉伸铺满 (Stretch)"]
                                     currentIndex: Chiaki.settings.windowType
                                     onActivated: Chiaki.settings.windowType = currentIndex
+                                }
+                            }
+
+                            SettingRow {
+                                visible: Chiaki.settings.windowType === 1
+                                label: "自定义窗口宽度"
+                                hint: "设为 0 表示默认 (1920)；范围 0 - 9999 px"
+                                DesktopSpinBox {
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 9999
+                                    stepSize: 10
+                                    suffix: "px"
+                                    zeroText: "1920 (默认)"
+                                    value: Chiaki.settings.customResolutionWidth
+                                    onValueModified: (v) => Chiaki.settings.customResolutionWidth = v
+                                }
+                            }
+
+                            SettingRow {
+                                visible: Chiaki.settings.windowType === 1
+                                label: "自定义窗口高度"
+                                hint: "设为 0 表示默认 (1080)；范围 0 - 9999 px"
+                                DesktopSpinBox {
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 9999
+                                    stepSize: 10
+                                    suffix: "px"
+                                    zeroText: "1080 (默认)"
+                                    value: Chiaki.settings.customResolutionHeight
+                                    onValueModified: (v) => Chiaki.settings.customResolutionHeight = v
                                 }
                             }
 
@@ -1056,13 +1090,12 @@ Item {
                                         radius: 8
                                         color: modelData.is_active ? "#0078d4" : "#252c3a"
 
-                                        Image {
+                                        DesktopRemoteImage {
                                             id: settingsAcctAvatar
                                             anchors.fill: parent
                                             anchors.margins: 1
-                                            source: modelData.avatar_url || ""
+                                            imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
                                             visible: status === Image.Ready
                                         }
 
