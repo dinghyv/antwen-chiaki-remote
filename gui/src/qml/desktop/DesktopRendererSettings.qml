@@ -142,7 +142,7 @@ FocusScope {
                     Keys.onEscapePressed: (event) => { page.focusCategory(); event.accepted = true; }
                     ColumnLayout {
                         id: content
-                        width: scroll.availableWidth; spacing: 18
+                        width: Math.max(200, scroll.width - 16); spacing: 18
                         Text { text: page.groups[page.currentCategory].title; color: "#38bdf8"; font.pixelSize: 18; font.bold: true }
                         Text {
                             Layout.fillWidth: true

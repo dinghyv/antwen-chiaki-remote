@@ -13,6 +13,11 @@ Item {
     property alias smooth: img.smooth
     property real imageOpacity: 1.0
     property bool showLoadingIndicator: true
+    property int decodeWidth: 0
+    property int decodeHeight: 0
+    property int maxDecodeWidth: 512
+    property int maxDecodeHeight: 512
+    property bool retryBlank: false
 
     readonly property int status: img.status
     readonly property bool loadingActive: imageUrl !== ""
@@ -27,7 +32,9 @@ Item {
         cache: true
         smooth: true
         fillMode: rootImg.fillMode
-        source: rootImg.imageUrl
+        sourceSize.width: rootImg.decodeWidth > 0 ? rootImg.decodeWidth : rootImg.maxDecodeWidth
+        sourceSize.height: rootImg.decodeHeight > 0 ? rootImg.decodeHeight : rootImg.maxDecodeHeight
+        source: rootImg.retryBlank ? "" : rootImg.imageUrl
         opacity: rootImg.imageOpacity
         visible: status === Image.Ready
 
@@ -67,8 +74,7 @@ Item {
         retryTimer.stop();
         stallTimer.stop();
         retryCount = 0;
-        if (img.source !== imageUrl)
-            img.source = imageUrl;
+        retryBlank = false;
     }
 
     Timer {
@@ -78,10 +84,9 @@ Item {
             if (rootImg.imageUrl === "" || img.status === Image.Ready)
                 return;
             rootImg.retryCount += 1;
-            img.source = "";
+            rootImg.retryBlank = true;
             Qt.callLater(() => {
-                if (rootImg.imageUrl !== "")
-                    img.source = rootImg.imageUrl;
+                rootImg.retryBlank = false;
             });
         }
     }

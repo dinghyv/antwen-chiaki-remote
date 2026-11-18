@@ -50,6 +50,7 @@ extern "C" {
 #include <QNetworkRequest>
 #include <QNetworkReply>
 #include <QDir>
+#include <QPixmapCache>
 #include <QQmlComponent>
 #include <QQmlIncubationController>
 #include <QQuickRenderTarget>
@@ -2930,7 +2931,7 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     settings = new_settings;
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
-    const QString base_name = QStringLiteral("chiaki-ng");
+    const QString base_name = QStringLiteral("Antwen Remote");
     if(profile.isEmpty())
         QGuiApplication::setApplicationDisplayName(base_name);
     else
@@ -5240,6 +5241,7 @@ renderer_backend_ready:
     deferred_swap_thread->start(QThread::HighPriority);
 
     qml_engine = new QQmlEngine(this);
+    QPixmapCache::setCacheLimit(16384); // 16 MB cap for QPixmap cache
     class ChiakiQmlNetworkManager : public QNetworkAccessManager {
     public:
         explicit ChiakiQmlNetworkManager(QObject *parent = nullptr) : QNetworkAccessManager(parent) {

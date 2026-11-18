@@ -28,8 +28,11 @@
     <file>desktop/DesktopSpinBox.qml</file>
     <file>desktop/DesktopSwitch.qml</file>
     <file>desktop/DesktopLoadingDots.qml</file>
+    <file>desktop/DesktopConnectionView.qml</file>
     <file>desktop/DesktopRemoteImage.qml</file>
     <file>desktop/DesktopHomeView.qml</file>
+    <file>desktop/DesktopPsStoreView.qml</file>
+    <file>desktop/DesktopPsStoreSubPages.qml</file>
     <file>desktop/DesktopSettingsDialog.qml</file>
     <file>desktop/DesktopGameTrophiesDialog.qml</file>
     <file>desktop/DesktopFriendProfileDialog.qml</file>
@@ -57,7 +60,9 @@
     <file>desktop/icons/ps-shapes.svg</file>
     <file>desktop/icons/trophy.svg</file>
     <file>desktop/icons/history.svg</file>
+    <file>desktop/icons/store.svg</file>
     <file>desktop/icons/playstation-plus.svg</file>
+    <file>desktop/images/antwen-logo.png</file>
     <file>desktop/images/main-bg.png</file>
     <file>desktop/images/sidebar-bg.png</file>
     <file>desktop/images/host-card-ps5.png</file>

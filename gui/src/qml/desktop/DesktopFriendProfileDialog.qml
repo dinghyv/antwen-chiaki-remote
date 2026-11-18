@@ -105,7 +105,7 @@ FocusScope {
                 }
 
                 Text {
-                    text: (friendPage.friendSummary.onlineId || "好友") + " · 个人资料与游戏成就"
+                    text: (friendPage.friendSummary.onlineId || "好友") + " · 个人资料与游戏奖杯"
                     font.bold: true
                     font.pixelSize: 15
                     color: "#f3f4f6"
@@ -113,22 +113,11 @@ FocusScope {
                     elide: Text.ElideRight
                 }
 
-                RowLayout {
+                Text {
                     visible: Chiaki.psnFriendProfileLoading
-                    spacing: 8
-
-                    DesktopLoadingDots {
-                        width: 68
-                        dotCount: 4
-                        dotSize: 4
-                        running: visible
-                    }
-
-                    Text {
-                        text: "正在同步资料与成就..."
-                        font.pixelSize: 12
-                        color: "#60a5fa"
-                    }
+                    text: "正在同步资料与奖杯..."
+                    font.pixelSize: 12
+                    color: "#60a5fa"
                 }
 
                 DesktopButton {
@@ -217,6 +206,8 @@ FocusScope {
                                 DesktopRemoteImage {
                                     id: heroAvatarImg
                                     anchors.fill: parent
+                                    decodeWidth: 160
+                                    decodeHeight: 160
                                     imageUrl: friendPage.friendSummary.avatarUrl || ""
                                     fillMode: Image.PreserveAspectCrop
                                 }
@@ -397,6 +388,8 @@ FocusScope {
                                         DesktopRemoteImage {
                                             id: heroGameImg
                                             anchors.fill: parent
+                                            decodeWidth: 80
+                                            decodeHeight: 80
                                             imageUrl: friendPage.friendSummary.gameIconUrl || ""
                                             fillMode: Image.PreserveAspectCrop
                                         }
@@ -438,6 +431,20 @@ FocusScope {
                                             color: "#7dd3fc"
                                             elide: Text.ElideRight
                                         }
+                                    }
+
+                                    DesktopButton {
+                                        visible: friendPage.playingGame !== ""
+                                        text: "PS 商店"
+                                        iconSource: "qrc:/desktop/icons/store.svg"
+                                        hPadding: 10
+                                        implicitHeight: 30
+                                        font.pixelSize: 12
+                                        onClicked: Chiaki.jumpToPsnStoreForGame({
+                                            name: friendPage.playingGame,
+                                            titleId: friendPage.friendSummary.gameTitleId || "",
+                                            imageUrl: friendPage.friendSummary.gameIconUrl || ""
+                                        })
                                     }
 
                                     DesktopButton {
@@ -631,7 +638,7 @@ FocusScope {
 
                         Text {
                             Layout.alignment: Qt.AlignCenter
-                            text: "由于对方的 PSN 隐私设置限制，无法查看其奖杯等级与游戏成就记录。"
+                            text: "由于对方的 PSN 隐私设置限制，无法查看其奖杯等级与游戏记录。"
                             font.pixelSize: 12
                             color: "#94a3b8"
                         }
@@ -647,7 +654,7 @@ FocusScope {
                     visible: !Chiaki.psnFriendTrophiesPrivate || Chiaki.psnFriendGames.length > 0
 
                     Text {
-                        text: "TA 的游戏成就 (" + Chiaki.psnFriendGames.length + ")"
+                        text: "TA 的游戏奖杯 (" + Chiaki.psnFriendGames.length + ")"
                         font.bold: true
                         font.pixelSize: 15
                         color: "#ffffff"
@@ -721,7 +728,7 @@ FocusScope {
 
                         Text {
                             Layout.alignment: Qt.AlignHCenter
-                            text: "正在加载好友的奖杯与游戏成就列表..."
+                            text: "正在加载好友的奖杯与游戏列表..."
                             font.bold: true
                             font.pixelSize: 13
                             color: "#e2e8f0"
@@ -803,6 +810,8 @@ FocusScope {
                                     DesktopRemoteImage {
                                         anchors.fill: parent
                                         anchors.margins: 1
+                                        decodeWidth: 160
+                                        decodeHeight: 160
                                         imageUrl: fgCard.modelData.imageUrl || ""
                                         fillMode: Image.PreserveAspectCrop
                                     }
@@ -840,6 +849,30 @@ FocusScope {
                                                 font.bold: true
                                                 font.pixelSize: 9
                                                 color: "#93c5fd"
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            implicitWidth: fgStoreTxt.implicitWidth + 10
+                                            implicitHeight: 17
+                                            radius: 4
+                                            color: fgStoreHover.hovered ? "#1d4ed8" : "#152b54"
+                                            border.width: 1
+                                            border.color: fgStoreHover.hovered ? "#60a5fa" : "#2d4c80"
+
+                                            HoverHandler { id: fgStoreHover; cursorShape: Qt.PointingHandCursor }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: Chiaki.jumpToPsnStoreForGame(fgCard.modelData)
+                                            }
+
+                                            Text {
+                                                id: fgStoreTxt
+                                                anchors.centerIn: parent
+                                                text: "PS 商店"
+                                                font.bold: true
+                                                font.pixelSize: 9
+                                                color: "#bae6fd"
                                             }
                                         }
                                     }

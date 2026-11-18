@@ -10,6 +10,7 @@ Item {
 
     property string selectedGroupId: "all"
     property string statusFilter: "all" // "all" | "earned" | "unearned"
+    property bool searchSetBarOpen: false
 
     readonly property var gameInfo: Chiaki.psnSelectedGame || ({})
     readonly property var rawGroups: Chiaki.psnTitleTrophyGroups || []
@@ -75,6 +76,26 @@ Item {
         }
     }
 
+    function gradeCount(type) {
+        if (Boolean(trophyPage.gameInfo.fromStore)) {
+            const list = rawTrophies || [];
+            let c = 0;
+            const target = type.toLowerCase();
+            for (let i = 0; i < list.length; ++i) {
+                if ((list[i].trophyType || "").toLowerCase() === target)
+                    c++;
+            }
+            return c;
+        }
+        switch (type.toLowerCase()) {
+        case "platinum": return trophyPage.gameInfo.earnedPlatinum || 0;
+        case "gold":     return trophyPage.gameInfo.earnedGold || 0;
+        case "silver":   return trophyPage.gameInfo.earnedSilver || 0;
+        case "bronze":   return trophyPage.gameInfo.earnedBronze || 0;
+        default:         return 0;
+        }
+    }
+
     function trophyGradeIcon(type) {
         switch ((type || "").toLowerCase()) {
         case "platinum": return "qrc:/desktop/images/trophy-platinum.png";
@@ -107,6 +128,7 @@ Item {
     Image {
         anchors.fill: parent
         source: "qrc:/desktop/images/main-bg.png"
+        sourceSize: Qt.size(1280, 720)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         smooth: true
@@ -160,8 +182,8 @@ Item {
 
                 Text {
                     text: (trophyPage.gameInfo && trophyPage.gameInfo.ownerLabel)
-                          ? (trophyPage.gameInfo.ownerLabel + " · 游戏成就与奖杯详情")
-                          : "游戏成就与奖杯详情"
+                          ? (trophyPage.gameInfo.ownerLabel + " · 游戏奖杯详情")
+                          : "游戏奖杯详情"
                     font.bold: true
                     font.pixelSize: 15
                     color: "#f3f4f6"
@@ -169,22 +191,33 @@ Item {
                     elide: Text.ElideRight
                 }
 
-                RowLayout {
+                Text {
                     visible: Chiaki.psnTitleTrophyLoading
-                    spacing: 8
+                    text: "正在同步奖杯明细..."
+                    font.pixelSize: 12
+                    color: "#60a5fa"
+                }
 
-                    DesktopLoadingDots {
-                        width: 68
-                        dotCount: 4
-                        dotSize: 4
-                        running: visible
+                DesktopButton {
+                    visible: Boolean(trophyPage.gameInfo.fromStore) || Chiaki.psnTitleTrophyError !== "" || trophyPage.searchSetBarOpen
+                    text: trophyPage.searchSetBarOpen ? "收起搜索" : "搜单个游戏奖杯组"
+                    checked: trophyPage.searchSetBarOpen
+                    hPadding: 10
+                    implicitHeight: 30
+                    onClicked: {
+                        trophyPage.searchSetBarOpen = !trophyPage.searchSetBarOpen
+                        if (trophyPage.searchSetBarOpen)
+                            trophySetSearchField.forceActiveFocus()
                     }
+                }
 
-                    Text {
-                        text: "正在同步奖杯明细..."
-                        font.pixelSize: 12
-                        color: "#60a5fa"
-                    }
+                DesktopButton {
+                    visible: !Boolean(trophyPage.gameInfo.fromStore) && (trophyPage.gameInfo.name || "") !== ""
+                    text: "PS 商店"
+                    iconSource: "qrc:/desktop/icons/store.svg"
+                    hPadding: 10
+                    implicitHeight: 30
+                    onClicked: Chiaki.jumpToPsnStoreForGame(trophyPage.gameInfo)
                 }
 
                 DesktopButton {
@@ -227,6 +260,8 @@ Item {
                     DesktopRemoteImage {
                         anchors.fill: parent
                         anchors.margins: 2
+                        decodeWidth: 160
+                        decodeHeight: 160
                         imageUrl: trophyPage.gameInfo.imageUrl || ""
                         fillMode: Image.PreserveAspectCrop
                     }
@@ -280,6 +315,14 @@ Item {
                     Flow {
                         Layout.fillWidth: true
                         spacing: 16
+
+                        Text {
+                            visible: Boolean(trophyPage.gameInfo.bundleTitle)
+                                     && trophyPage.gameInfo.bundleTitle !== trophyPage.gameInfo.name
+                            text: "所属合集：" + (trophyPage.gameInfo.bundleTitle || "")
+                            font.pixelSize: 12
+                            color: "#93c5fd"
+                        }
 
                         Text {
                             text: "累计游玩：" + (trophyPage.gameInfo.playDurationText || "暂无数据")
@@ -344,10 +387,10 @@ Item {
 
                             Repeater {
                                 model: [
-                                    { icon: "qrc:/desktop/images/trophy-platinum.png", count: trophyPage.gameInfo.earnedPlatinum || 0, color: "#60a5fa" },
-                                    { icon: "qrc:/desktop/images/trophy-gold.png",     count: trophyPage.gameInfo.earnedGold || 0,     color: "#fbbf24" },
-                                    { icon: "qrc:/desktop/images/trophy-silver.png",   count: trophyPage.gameInfo.earnedSilver || 0,   color: "#cbd5e1" },
-                                    { icon: "qrc:/desktop/images/trophy-bronze.png",   count: trophyPage.gameInfo.earnedBronze || 0,   color: "#d97706" }
+                                    { icon: "qrc:/desktop/images/trophy-platinum.png", count: trophyPage.gradeCount("platinum"), color: "#60a5fa" },
+                                    { icon: "qrc:/desktop/images/trophy-gold.png",     count: trophyPage.gradeCount("gold"),     color: "#fbbf24" },
+                                    { icon: "qrc:/desktop/images/trophy-silver.png",   count: trophyPage.gradeCount("silver"),   color: "#cbd5e1" },
+                                    { icon: "qrc:/desktop/images/trophy-bronze.png",   count: trophyPage.gradeCount("bronze"),   color: "#d97706" }
                                 ]
                                 delegate: RowLayout {
                                     spacing: 4
@@ -363,6 +406,204 @@ Item {
                                         font.bold: true
                                         font.pixelSize: 12
                                         color: modelData.color
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bundle / Collection Sub-Game Trophy Set Switcher
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 10
+            visible: (Chiaki.psnTrophySetCandidates || []).length > 0
+            implicitHeight: candidateCol.implicitHeight + 18
+            radius: 10
+            color: "#7a09152d"
+            border.color: "#274372"
+            border.width: 1
+
+            ColumnLayout {
+                id: candidateCol
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+
+                Text {
+                    text: "识别到合集/关联子游戏奖杯组（共 " + (Chiaki.psnTrophySetCandidates || []).length + " 款，点击切换查看）："
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: "#93c5fd"
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Repeater {
+                        model: Chiaki.psnTrophySetCandidates || []
+
+                        delegate: DesktopButton {
+                            text: (modelData.title || "")
+                                  + ((modelData.platform || "") !== "" ? (" [" + modelData.platform + "]") : "")
+                            checked: modelData.npCommunicationId === trophyPage.gameInfo.npCommunicationId
+                            hPadding: 12
+                            implicitHeight: 30
+                            onClicked: {
+                                trophyPage.selectedGroupId = "all";
+                                Chiaki.selectPsnTrophySet(modelData);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Manual Individual Trophy Set Search Bar (for bundles or standalone game lookups)
+        Rectangle {
+            id: trophySetSearchBox
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 10
+            visible: trophyPage.searchSetBarOpen || (!Chiaki.psnTitleTrophyLoading && Chiaki.psnTitleTrophyError !== "")
+            implicitHeight: searchSetCol.implicitHeight + 20
+            radius: 10
+            color: "#800a1632"
+            border.color: "#2b4678"
+            border.width: 1
+
+            ColumnLayout {
+                id: searchSetCol
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    TextField {
+                        id: trophySetSearchField
+                        Layout.fillWidth: true
+                        implicitHeight: 34
+                        color: "#f8fafc"
+                        font.pixelSize: 13
+                        leftPadding: 12
+                        rightPadding: 12
+                        selectByMouse: true
+                        background: Rectangle {
+                            radius: 8
+                            color: "#09132b"
+                            border.width: trophySetSearchField.activeFocus ? 1.5 : 1
+                            border.color: trophySetSearchField.activeFocus ? "#38bdf8" : "#274372"
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            visible: trophySetSearchField.text.length === 0
+                            text: "输入单个游戏名称搜索独立奖杯组（支持中/英文，如：Vice City、罪恶都市、圣安地列斯、Grand Theft Auto III）"
+                            font.pixelSize: 12
+                            color: "#64748b"
+                            elide: Text.ElideRight
+                        }
+                        Keys.onReturnPressed: Chiaki.searchPsnTrophySets(trophySetSearchField.text)
+                        Keys.onEnterPressed: Chiaki.searchPsnTrophySets(trophySetSearchField.text)
+                    }
+
+                    DesktopButton {
+                        text: Chiaki.psnTrophySetSearching ? "搜索中..." : "搜奖杯组"
+                        enabled: !Chiaki.psnTrophySetSearching && trophySetSearchField.text.trim().length > 0
+                        hPadding: 14
+                        implicitHeight: 34
+                        onClicked: Chiaki.searchPsnTrophySets(trophySetSearchField.text)
+                    }
+                }
+
+                Text {
+                    visible: Chiaki.psnTrophySetSearchError !== ""
+                    text: Chiaki.psnTrophySetSearchError
+                    font.pixelSize: 12
+                    color: "#fca5a5"
+                }
+
+                Flickable {
+                    Layout.fillWidth: true
+                    visible: (Chiaki.psnTrophySetSearchResults || []).length > 0
+                    implicitHeight: Math.min(180, searchResFlow.implicitHeight + 4)
+                    contentHeight: searchResFlow.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Flow {
+                        id: searchResFlow
+                        width: parent.width
+                        spacing: 8
+
+                        Repeater {
+                            model: Chiaki.psnTrophySetSearchResults || []
+
+                            delegate: Rectangle {
+                                implicitWidth: Math.min(searchResFlow.width, resRow.implicitWidth + 20)
+                                implicitHeight: 44
+                                radius: 8
+                                color: resMa.containsMouse ? "#1b3363" : "#0e1c3a"
+                                border.color: modelData.npCommunicationId === trophyPage.gameInfo.npCommunicationId ? "#38bdf8" : "#2a4375"
+                                border.width: 1
+
+                                RowLayout {
+                                    id: resRow
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    DesktopRemoteImage {
+                                        visible: (modelData.iconUrl || "") !== ""
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                        decodeWidth: 64
+                                        decodeHeight: 64
+                                        imageUrl: modelData.iconUrl || ""
+                                        fillMode: Image.PreserveAspectCrop
+                                    }
+
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text {
+                                            text: (modelData.title || "")
+                                                  + ((modelData.platform || "") !== "" ? (" [" + modelData.platform + "]") : "")
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            color: "#f1f5f9"
+                                            elide: Text.ElideRight
+                                            Layout.maximumWidth: 320
+                                        }
+                                        Text {
+                                            text: (modelData.countsText ? (modelData.countsText + " · ") : "") + (modelData.npCommunicationId || "")
+                                            font.pixelSize: 10
+                                            color: "#94a3b8"
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: resMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        trophyPage.searchSetBarOpen = false;
+                                        trophyPage.selectedGroupId = "all";
+                                        Chiaki.selectPsnTrophySet(modelData);
                                     }
                                 }
                             }
@@ -583,7 +824,7 @@ Item {
                         Image {
                             anchors.fill: parent
                             anchors.margins: 4
-                            visible: trophyRow.isHiddenTrophy
+                            visible: (modelData.trophyIconUrl || "") === ""
                             source: "qrc:/desktop/images/trophy-hidden.png"
                             fillMode: Image.PreserveAspectFit
                             smooth: true
@@ -593,10 +834,12 @@ Item {
                         DesktopRemoteImage {
                             anchors.fill: parent
                             anchors.margins: 2
-                            imageUrl: trophyRow.isHiddenTrophy ? "" : (modelData.trophyIconUrl || "")
+                            decodeWidth: 120
+                            decodeHeight: 120
+                            imageUrl: modelData.trophyIconUrl || ""
                             fillMode: Image.PreserveAspectFit
                             imageOpacity: modelData.earned ? 1.0 : 0.42
-                            visible: !trophyRow.isHiddenTrophy
+                            visible: (modelData.trophyIconUrl || "") !== ""
                         }
                     }
 
@@ -620,7 +863,7 @@ Item {
                             }
 
                             Text {
-                                text: trophyRow.isHiddenTrophy ? "隐藏奖杯" : (modelData.trophyName || "未命名奖杯")
+                                text: modelData.trophyName || "未命名奖杯"
                                 font.bold: true
                                 font.pixelSize: 14
                                 color: modelData.earned ? "#f9fafb" : "#cbd5e1"
@@ -647,7 +890,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: trophyRow.isHiddenTrophy ? "隐藏奖杯" : (modelData.trophyDetail || "暂无说明")
+                            text: modelData.trophyDetail || "暂无说明"
                             wrapMode: Text.WordWrap
                             font.pixelSize: 12
                             color: modelData.earned ? "#d1d5db" : "#8b949e"

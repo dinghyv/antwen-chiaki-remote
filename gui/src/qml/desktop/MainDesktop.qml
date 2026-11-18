@@ -175,6 +175,8 @@ Item {
 
     function showSettingsDialog(initialTab = 0) {
         settingsLoader.pendingTab = initialTab;
+        if (!settingsLoader.active)
+            settingsLoader.active = true;
         openPreparedSettings();
     }
 
@@ -316,6 +318,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: placeboSettingsLoader
+            active: !root.useSeparateStreamSettingsWindows
             sourceComponent: placeboSettingsDialogComponent
         }
     }
@@ -339,6 +342,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: separatePlaceboSettingsLoader
+            active: root.useSeparateStreamSettingsWindows
             sourceComponent: placeboSettingsDialogComponent
         }
     }
@@ -352,6 +356,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: displaySettingsLoader
+            active: !root.useSeparateStreamSettingsWindows
             sourceComponent: displaySettingsDialogComponent
         }
     }
@@ -375,6 +380,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: separateDisplaySettingsLoader
+            active: root.useSeparateStreamSettingsWindows
             sourceComponent: displaySettingsDialogComponent
         }
     }
@@ -391,6 +397,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: colorMappingSettingsLoader
+            active: !root.useSeparateStreamSettingsWindows
             sourceComponent: placeboColorMappingDialogComponent
         }
     }
@@ -414,6 +421,7 @@ Item {
         Loader {
             anchors.fill: parent
             id: separateColorMappingSettingsLoader
+            active: root.useSeparateStreamSettingsWindows
             sourceComponent: placeboColorMappingDialogComponent
         }
     }
@@ -564,12 +572,21 @@ Item {
         function onWebView2LoginUrlCaptured(url, tokenMode) {
             Chiaki.handlePsnLoginRedirect(url);
         }
+
+        function onOpenPsnStoreRequested() {
+            while (stack.depth > 1)
+                stack.pop();
+        }
+
+        function onOpenGameTrophiesRequested() {
+            root.showGameTrophiesDialog();
+        }
     }
 
     Component { id: desktopHomeComponent; DesktopHomeView { } }
     Component { id: streamViewComponent; RootViews.StreamView { } }
-    Component { id: autoConnectViewComponent; RootViews.AutoConnectView { } }
-    Component { id: psnViewComponent; RootViews.PsnView { } }
+    Component { id: autoConnectViewComponent; DesktopConnectionView { usePsn: false } }
+    Component { id: psnViewComponent; DesktopConnectionView { } }
     Component { id: manualHostDialogComponent; RootViews.ManualHostDialog { } }
     // Prepare once in small idle-time slices; StackView returns this externally
     // owned item to its Loader on pop, so reopening does not rebuild the form.
@@ -578,6 +595,7 @@ Item {
         property int pendingTab: -1
         anchors.fill: parent
         visible: false
+        active: false
         asynchronous: true
         sourceComponent: desktopSettingsDialogComponent
         onLoaded: root.openPreparedSettings()

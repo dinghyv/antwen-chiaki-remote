@@ -3269,7 +3269,9 @@ void QmlBackend::setupPsnApiClient()
                                         pendingGame.value("npCommunicationId").toString(),
                                         pendingGame.value("npServiceName").toString(),
                                         pendingGame.value("titleId").toString(),
-                                        pendingGame.value("targetUserId").toString());
+                                        pendingGame.value("targetUserId").toString(),
+                                        pendingGame.value("fallbackTrophyQuery").toString(),
+                                        pendingGame.value("platform").toString());
         }
         if (psn_friend_profile_pending_auth && !psn_pending_friend_account_id.isEmpty()) {
             psn_friend_profile_pending_auth = false;
@@ -3284,6 +3286,12 @@ void QmlBackend::setupPsnApiClient()
         if (psn_history_pending_auth) {
             psn_history_pending_auth = false;
             psn_api->fetchUserPlayHistoryAndTrophies(active.account_id, accessToken);
+        }
+        if (psn_store_jump_pending_auth && !psn_store_pending_jump_game.isEmpty()) {
+            psn_store_jump_pending_auth = false;
+            psn_api->resolveStoreConceptByTitleId(psn_store_pending_jump_game.value("titleId").toString(),
+                                                  accessToken,
+                                                  psn_store_region);
         }
         if (!psn_can_clients_cache.contains(active.account_id))
             psn_api->fetchCanClients(active.account_id, accessToken);
@@ -3417,6 +3425,8 @@ void QmlBackend::setupPsnApiClient()
         const QString targetUid = psn_selected_game.value("targetUserId").toString();
         if (!npCommunicationId.isEmpty()) {
             const QString cacheKey = QStringLiteral("%1|%2|%3").arg(accountId, targetUid, npCommunicationId);
+            while (psn_trophy_detail_cache.size() >= 24 && !psn_trophy_detail_cache.contains(cacheKey))
+                psn_trophy_detail_cache.erase(psn_trophy_detail_cache.begin());
             psn_trophy_detail_cache.insert(cacheKey, qMakePair(groups, trophies));
         }
         if (!settings || settings->GetActivePsnAccountId() != accountId)
@@ -3453,8 +3463,38 @@ void QmlBackend::setupPsnApiClient()
             }
             return;
         }
+        if (psn_bundle_resolving && psn_selected_game.value("fromStore").toBool())
+            return;
         psn_title_trophy_loading = false;
         psn_title_trophy_error = err;
+        emit psnTrophyDetailChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::trophySetSearchReady, this,
+            [this](const QString &, const QVariantList &sets, const QString &err) {
+        psn_trophy_set_searching = false;
+        psn_trophy_set_search_results = sets;
+        psn_trophy_set_search_error = err;
+        emit psnTrophySearchChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::bundleTrophySetsReady, this,
+            [this](const QString &bundleTitle, const QVariantList &sets) {
+        psn_bundle_resolving = false;
+        const QString curBundle = psn_selected_game.value("bundleTitle").toString();
+        const QString curName = psn_selected_game.value("name").toString();
+        if (curBundle != bundleTitle && curName != bundleTitle)
+            return;
+        psn_trophy_set_candidates = sets;
+        if (psn_title_trophies.isEmpty() && !sets.isEmpty()) {
+            selectPsnTrophySet(sets.first().toMap());
+            return;
+        }
+        if (psn_title_trophies.isEmpty() && sets.isEmpty() && psn_title_trophy_loading) {
+            psn_title_trophy_loading = false;
+            if (psn_title_trophy_error.isEmpty())
+                psn_title_trophy_error = QStringLiteral("未找到该合集的独立 PSN 奖杯组，请在下方搜索单个子游戏名称");
+        }
         emit psnTrophyDetailChanged();
     });
 
@@ -3514,6 +3554,8 @@ void QmlBackend::setupPsnApiClient()
         entry.trophySummary = trophySummary;
         entry.games = games;
         entry.trophiesPrivate = trophiesPrivate;
+        while (psn_friend_profile_cache.size() >= 16 && !psn_friend_profile_cache.contains(cacheKey))
+            psn_friend_profile_cache.erase(psn_friend_profile_cache.begin());
         psn_friend_profile_cache.insert(cacheKey, entry);
 
         if (!settings || settings->GetActivePsnAccountId() != accountId)
@@ -3643,6 +3685,178 @@ void QmlBackend::setupPsnApiClient()
         psn_join_status_message = !err.isEmpty() ? err : QStringLiteral("发送加入游戏指令失败");
         emit psnJoinStateChanged();
     });
+
+    connect(psn_api, &PsnApiClient::storeHomeReady, this,
+            [this](const QString &storeRegion, const QVariantMap &homeData) {
+        if (storeRegion != psn_store_region)
+            return;
+        psn_store_home = homeData;
+        psn_store_home_loading = false;
+        psn_store_home_error.clear();
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeHomeError, this,
+            [this](const QString &storeRegion, const QString &err) {
+        if (storeRegion != psn_store_region)
+            return;
+        psn_store_home_loading = false;
+        psn_store_home_error = err;
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeSearchReady, this,
+            [this](const QString &query, const QString &storeRegion, const QVariantList &results) {
+        if (query != psn_store_query || storeRegion != psn_store_region)
+            return;
+        psn_store_results = results;
+        psn_store_searching = false;
+        psn_store_search_error.clear();
+        const bool autoOpen = psn_store_auto_open_first;
+        const QString targetName = psn_store_auto_open_target_name;
+        psn_store_auto_open_first = false;
+        psn_store_auto_open_target_name.clear();
+        emit psnStoreChanged();
+
+        if (autoOpen && !results.isEmpty()) {
+            const QString normTarget = targetName.trimmed().toLower();
+            int bestIdx = 0;
+            int bestScore = -1;
+            for (int i = 0; i < results.size(); ++i) {
+                const QString cand = results.at(i).toMap().value("title").toString().trimmed().toLower();
+                int score = 0;
+                if (cand == normTarget)
+                    score = 100;
+                else if (cand.startsWith(normTarget) || normTarget.startsWith(cand))
+                    score = 50;
+                else if (cand.contains(normTarget))
+                    score = 20;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+            openPsnStoreGame(results.at(bestIdx).toMap(), false);
+        }
+    });
+
+    connect(psn_api, &PsnApiClient::storeSearchError, this,
+            [this](const QString &query, const QString &err) {
+        if (query != psn_store_query)
+            return;
+        psn_store_searching = false;
+        psn_store_auto_open_first = false;
+        psn_store_search_error = err;
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeSearchItemPriceReady, this,
+            [this](const QString &query, const QString &storeRegion, const QString &conceptId, const QVariantMap &priceInfo) {
+        if (query != psn_store_query || storeRegion != psn_store_region)
+            return;
+        for (int i = 0; i < psn_store_results.size(); ++i) {
+            QVariantMap m = psn_store_results.at(i).toMap();
+            if (m.value("conceptId").toString() == conceptId) {
+                for (auto it = priceInfo.constBegin(); it != priceInfo.constEnd(); ++it)
+                    m.insert(it.key(), it.value());
+                psn_store_results[i] = m;
+                emit psnStoreChanged();
+                break;
+            }
+        }
+    });
+
+    connect(psn_api, &PsnApiClient::storeDetailReady, this,
+            [this](const QString &conceptId, const QString &storeRegion, const QVariantMap &detail) {
+        const QStringList tids = detail.value("titleIds").toStringList();
+        for (const QString &tid : tids) {
+            if (!tid.isEmpty())
+                psn_store_title_concept_map.insert(tid, conceptId);
+        }
+        if (psn_store_selected_game.value("conceptId").toString() != conceptId
+                || storeRegion != psn_store_region)
+            return;
+        psn_store_detail = detail;
+        psn_store_detail_loading = false;
+        psn_store_detail_error.clear();
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeDetailError, this,
+            [this](const QString &conceptId, const QString &err) {
+        if (psn_store_selected_game.value("conceptId").toString() != conceptId)
+            return;
+        psn_store_detail_loading = false;
+        psn_store_detail_error = err;
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeSubPageReady, this,
+            [this](const QString &pageKey, const QVariantMap &data) {
+        if (pageKey != psn_store_sub_page)
+            return;
+        psn_store_sub_data = data;
+        psn_store_sub_loading = false;
+        psn_store_sub_error.clear();
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeSubPageError, this,
+            [this](const QString &pageKey, const QString &err) {
+        if (pageKey != psn_store_sub_page)
+            return;
+        psn_store_sub_loading = false;
+        psn_store_sub_error = err;
+        emit psnStoreChanged();
+    });
+
+    connect(psn_api, &PsnApiClient::storeTitleConceptReady, this,
+            [this](const QString &titleId, const QString &conceptId, const QString &conceptName, const QString &coverUrl) {
+        if (psn_store_pending_jump_game.isEmpty() || psn_store_pending_jump_game.value("titleId").toString() != titleId)
+            return;
+        const QVariantMap pending = psn_store_pending_jump_game;
+        psn_store_pending_jump_game.clear();
+        psn_store_jump_pending_auth = false;
+
+        const QString cleanName = pending.value("cleanName").toString();
+        const QString fallbackCover = !pending.value("imageUrl").toString().isEmpty()
+                                        ? pending.value("imageUrl").toString()
+                                        : coverUrl;
+        if (!conceptId.isEmpty()) {
+            psn_store_title_concept_map.insert(titleId, conceptId);
+            psn_store_searching = false;
+            psn_store_search_error.clear();
+            psn_store_query.clear();
+            psn_store_results.clear();
+            QVariantMap item;
+            item["conceptId"] = conceptId;
+            item["title"] = !cleanName.isEmpty() ? cleanName : conceptName;
+            item["coverUrl"] = fallbackCover;
+            psn_store_auto_open_first = false;
+            openPsnStoreGame(item, false);
+            return;
+        }
+
+        const QString fallbackQuery = !conceptName.isEmpty() ? conceptName : cleanName;
+        if (!fallbackQuery.isEmpty()) {
+            psn_store_auto_open_first = true;
+            psn_store_auto_open_target_name = fallbackQuery;
+            searchPsnStore(fallbackQuery, psn_store_region);
+        } else {
+            psn_store_searching = false;
+            emit psnStoreChanged();
+        }
+    });
+
+    connect(psn_api, &PsnApiClient::storeZhTitleReady, this,
+            [this](const QString &conceptId, const QString &zhTitle) {
+        if (conceptId.isEmpty() || zhTitle.isEmpty())
+            return;
+        if (psn_store_zh_titles.value(conceptId).toString() != zhTitle) {
+            psn_store_zh_titles.insert(conceptId, zhTitle);
+            emit psnStoreZhTitlesChanged();
+        }
+    });
 }
 
 QVariantList QmlBackend::psnPlayHistory() const
@@ -3703,7 +3917,9 @@ void QmlBackend::ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMo
                                         psn_pending_detail_game.value("npCommunicationId").toString(),
                                         psn_pending_detail_game.value("npServiceName").toString(),
                                         psn_pending_detail_game.value("titleId").toString(),
-                                        psn_pending_detail_game.value("targetUserId").toString());
+                                        psn_pending_detail_game.value("targetUserId").toString(),
+                                        psn_pending_detail_game.value("fallbackTrophyQuery").toString(),
+                                        psn_pending_detail_game.value("platform").toString());
             psn_pending_detail_game.clear();
         } else if (targetMode == 2) {
             psn_api->fetchFriendsAndPresences(acc.account_id, acc.app_access_token);
@@ -3729,6 +3945,12 @@ void QmlBackend::ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMo
                 psn_pending_join_request["waitingClients"] = true;
                 psn_api->fetchCanClients(acc.account_id, acc.app_access_token);
             }
+        } else if (targetMode == 5) {
+            if (!psn_store_pending_jump_game.isEmpty()) {
+                psn_api->resolveStoreConceptByTitleId(psn_store_pending_jump_game.value("titleId").toString(),
+                                                      acc.app_access_token,
+                                                      psn_store_region);
+            }
         } else {
             psn_api->fetchUserPlayHistoryAndTrophies(acc.account_id, acc.app_access_token);
         }
@@ -3741,6 +3963,8 @@ void QmlBackend::ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMo
         psn_friends_pending_auth = true;
     else if (targetMode == 4)
         psn_friend_profile_pending_auth = true;
+    else if (targetMode == 5)
+        psn_store_jump_pending_auth = true;
     else if (targetMode == 0)
         psn_history_pending_auth = true;
 
@@ -3782,6 +4006,19 @@ void QmlBackend::ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMo
         psn_join_status_error = true;
         psn_join_status_message = QStringLiteral("当前账号尚未完成 PSN 移动授权，无法远程加入游戏");
         emit psnJoinStateChanged();
+    } else if (targetMode == 5) {
+        psn_store_jump_pending_auth = false;
+        const QVariantMap pending = psn_store_pending_jump_game;
+        psn_store_pending_jump_game.clear();
+        const QString cleanName = pending.value("cleanName").toString();
+        if (!cleanName.isEmpty()) {
+            psn_store_auto_open_first = true;
+            psn_store_auto_open_target_name = cleanName;
+            searchPsnStore(cleanName, psn_store_region);
+        } else {
+            psn_store_searching = false;
+            emit psnStoreChanged();
+        }
     } else {
         psn_history_loading = false;
         psn_history_needs_auth = true;
@@ -3967,6 +4204,17 @@ void QmlBackend::openGameTrophies(const QVariantMap &game, bool force)
     if (!settings || !psn_api)
         return;
     const PsnAccountEntry acc = settings->GetActivePsnAccountEntry();
+    const bool keepCandidates = game.value("fromCandidateSwitch").toBool();
+    if (!keepCandidates) {
+        psn_trophy_set_candidates.clear();
+        psn_bundle_resolving = false;
+        psn_api->invalidateBundleTrophyRequests();
+    }
+    psn_trophy_set_search_results.clear();
+    psn_trophy_set_search_error.clear();
+    psn_trophy_set_searching = false;
+    emit psnTrophySearchChanged();
+
     psn_selected_game = game;
     psn_title_trophy_groups.clear();
     psn_title_trophies.clear();
@@ -4039,6 +4287,445 @@ void QmlBackend::openFriendProfile(const QVariantMap &friendItem, bool force)
     emit psnFriendProfileChanged();
 
     ensureAppTokenAndFetch(acc, 4);
+}
+
+void QmlBackend::setPsnStoreRegion(const QString &region)
+{
+    const QString norm = region.trimmed().toUpper();
+    if (norm.isEmpty() || norm == psn_store_region)
+        return;
+    psn_store_region = norm;
+    psn_store_home.clear();
+    psn_store_home_error.clear();
+    emit psnStoreChanged();
+    loadPsnStoreHome(true);
+    if (psn_store_detail_open && !psn_store_selected_game.value("conceptId").toString().isEmpty())
+        openPsnStoreGame(psn_store_selected_game, false);
+    if (!psn_store_query.isEmpty())
+        searchPsnStore(psn_store_query, psn_store_region);
+    if (psn_store_sub_page == QLatin1String("deals")
+            || psn_store_sub_page == QLatin1String("top-rated")
+            || psn_store_sub_page == QLatin1String("best-sellers")) {
+        openPsnStoreSubPage(psn_store_sub_page, psn_store_sub_params);
+    }
+}
+
+void QmlBackend::loadPsnStoreHome(bool force)
+{
+    if (!psn_api)
+        return;
+    if (!force && (psn_store_home_loading || (!psn_store_home.isEmpty() && psn_store_home.value("storeRegion").toString() == psn_store_region)))
+        return;
+    psn_store_home_loading = true;
+    psn_store_home_error.clear();
+    emit psnStoreChanged();
+    psn_api->fetchStoreHome(psn_store_region);
+}
+
+void QmlBackend::searchPsnStore(const QString &query, const QString &region)
+{
+    if (!psn_api)
+        return;
+    psn_store_jump_pending_auth = false;
+    psn_store_pending_jump_game.clear();
+    const QString reg = region.trimmed().isEmpty() ? psn_store_region : region.trimmed().toUpper();
+    const QString trimmed = query.trimmed();
+    psn_store_region = reg;
+    psn_store_query = trimmed;
+    psn_store_search_error.clear();
+    if (psn_store_sub_page != QLatin1String("compare")) {
+        psn_store_sub_page.clear();
+        psn_store_sub_data.clear();
+        psn_store_sub_loading = false;
+        psn_store_sub_error.clear();
+    }
+    if (trimmed.isEmpty()) {
+        psn_store_results.clear();
+        psn_store_searching = false;
+        psn_store_detail_open = false;
+        emit psnStoreChanged();
+        return;
+    }
+    psn_store_detail_open = false;
+    psn_store_searching = true;
+    emit psnStoreChanged();
+    psn_api->searchStoreGames(trimmed, reg);
+}
+
+void QmlBackend::clearPsnStoreSearch()
+{
+    psn_store_jump_pending_auth = false;
+    psn_store_pending_jump_game.clear();
+    psn_store_query.clear();
+    psn_store_results.clear();
+    psn_store_search_error.clear();
+    psn_store_searching = false;
+    psn_store_detail_open = false;
+    emit psnStoreChanged();
+    loadPsnStoreHome(false);
+}
+
+void QmlBackend::openPsnStoreGame(const QVariantMap &item, bool force)
+{
+    Q_UNUSED(force);
+    if (!psn_api)
+        return;
+    const QString cid = item.value("conceptId").toString().trimmed();
+    if (cid.isEmpty())
+        return;
+    psn_store_selected_game = item;
+    psn_store_detail.clear();
+    psn_store_detail_error.clear();
+    psn_store_detail_open = true;
+    psn_store_detail_loading = true;
+    emit psnStoreChanged();
+    psn_api->fetchStoreGameDetail(cid,
+                                  psn_store_region,
+                                  item.value("title").toString(),
+                                  item.value("coverUrl").toString());
+}
+
+void QmlBackend::closePsnStoreDetail()
+{
+    psn_store_detail_open = false;
+    psn_store_detail_loading = false;
+    psn_store_detail.clear();
+    psn_store_selected_game.clear();
+    psn_store_detail_error.clear();
+    emit psnStoreChanged();
+    if (psn_store_sub_page.isEmpty() && psn_store_query.isEmpty() && psn_store_home.isEmpty())
+        loadPsnStoreHome(false);
+}
+
+void QmlBackend::openPsnStoreSubPage(const QString &pageKey, const QVariantMap &params)
+{
+    if (!psn_api)
+        return;
+    const QString key = pageKey.trimmed();
+    if (key.isEmpty()) {
+        closePsnStoreSubPage();
+        return;
+    }
+    psn_store_detail_open = false;
+    psn_store_sub_page = key;
+    psn_store_sub_params = params;
+    psn_store_sub_loading = true;
+    psn_store_sub_error.clear();
+    emit psnStoreChanged();
+    psn_api->fetchStoreSubPage(key, params, psn_store_region);
+}
+
+void QmlBackend::closePsnStoreSubPage()
+{
+    psn_store_sub_page.clear();
+    psn_store_sub_params.clear();
+    psn_store_sub_data.clear();
+    psn_store_sub_loading = false;
+    psn_store_sub_error.clear();
+    emit psnStoreChanged();
+    if (psn_store_query.isEmpty() && psn_store_home.isEmpty())
+        loadPsnStoreHome(false);
+}
+
+void QmlBackend::jumpToPsnStoreForGame(const QVariantMap &game)
+{
+    QString rawName = game.value("name").toString().trimmed();
+    if (rawName.isEmpty())
+        rawName = game.value("playingGame").toString().trimmed();
+    if (rawName.isEmpty())
+        rawName = game.value("title").toString().trimmed();
+
+    QString cleanName = rawName;
+    cleanName.replace(QRegularExpression(QStringLiteral("[™®©]")), QString());
+    cleanName.replace(QRegularExpression(QStringLiteral("\\s*\\((?:PS4|PS5|PlayStation®?\\d?|简體中文|簡體中文|繁體中文|英文|韓文|日文).*?\\)$"),
+                                         QRegularExpression::CaseInsensitiveOption),
+                      QString());
+    cleanName = cleanName.simplified();
+
+    const QString titleId = game.value("titleId").toString().trimmed();
+    const QString mappedConceptId = !titleId.isEmpty() ? psn_store_title_concept_map.value(titleId) : QString();
+
+    psn_store_sub_page.clear();
+    psn_store_sub_data.clear();
+    psn_store_sub_loading = false;
+    psn_store_sub_error.clear();
+    psn_store_jump_pending_auth = false;
+    psn_store_pending_jump_game.clear();
+
+    emit openPsnStoreRequested();
+
+    if (!mappedConceptId.isEmpty()) {
+        QVariantMap item;
+        item["conceptId"] = mappedConceptId;
+        item["title"] = cleanName;
+        item["coverUrl"] = game.value("imageUrl").toString();
+        psn_store_auto_open_first = false;
+        psn_store_query.clear();
+        psn_store_results.clear();
+        psn_store_searching = false;
+        psn_store_search_error.clear();
+        openPsnStoreGame(item, false);
+        return;
+    }
+
+    if (!titleId.isEmpty() && settings) {
+        QVariantMap pending;
+        pending["titleId"] = titleId;
+        pending["cleanName"] = cleanName;
+        pending["imageUrl"] = game.value("imageUrl").toString();
+        psn_store_pending_jump_game = pending;
+        psn_store_auto_open_first = false;
+        psn_store_query = cleanName;
+        psn_store_results.clear();
+        psn_store_searching = true;
+        psn_store_search_error.clear();
+        psn_store_detail_open = false;
+        psn_store_selected_game.clear();
+        psn_store_detail.clear();
+        psn_store_detail_error.clear();
+        psn_store_detail_loading = false;
+        emit psnStoreChanged();
+        ensureAppTokenAndFetch(settings->GetActivePsnAccountEntry(), 5);
+        return;
+    }
+
+    if (!cleanName.isEmpty()) {
+        psn_store_auto_open_first = true;
+        psn_store_auto_open_target_name = cleanName;
+        psn_store_selected_game.clear();
+        psn_store_detail.clear();
+        psn_store_detail_error.clear();
+        psn_store_detail_loading = false;
+        searchPsnStore(cleanName, psn_store_region);
+    }
+}
+
+void QmlBackend::openPsnStoreGameTrophies(const QVariantMap &detail)
+{
+    const QVariantMap d = detail.isEmpty() ? psn_store_detail : detail;
+    QStringList tids = d.value("titleIds").toStringList();
+    if (tids.isEmpty()) {
+        static const QRegularExpression prodRe(QStringLiteral("[A-Z]{2}\\d{4}-([A-Z]{4}\\d{5}_\\d{2})-"));
+        for (const QString &uStr : { d.value("buyUrl").toString(), d.value("storeUrl").toString() }) {
+            const auto m = prodRe.match(uStr);
+            if (m.hasMatch() && !tids.contains(m.captured(1)))
+                tids.append(m.captured(1));
+        }
+    }
+    // Prefer PS5 PPSA titleIds first, then PS4 CUSA, then others
+    std::stable_sort(tids.begin(), tids.end(), [](const QString &a, const QString &b) {
+        auto rank = [](const QString &s) {
+            if (s.startsWith(QLatin1String("PPSA"))) return 0;
+            if (s.startsWith(QLatin1String("CUSA"))) return 1;
+            return 2;
+        };
+        return rank(a) < rank(b);
+    });
+    if (tids.size() > 5)
+        tids = tids.mid(0, 5);
+
+    QVariantMap game;
+    QString title = d.value("title").toString().trimmed();
+    if (title.isEmpty())
+        title = psn_store_selected_game.value("title").toString().trimmed();
+    const QString enTitle = d.value("psdbTitle").toString().trimmed();
+    QString cover = d.value("coverUrl").toString().trimmed();
+    if (cover.isEmpty())
+        cover = psn_store_selected_game.value("coverUrl").toString().trimmed();
+    const QStringList plats = d.value("platforms").toStringList();
+    game["name"] = title;
+    game["imageUrl"] = cover;
+    game["platform"] = plats.join(QStringLiteral(" / "));
+    game["titleId"] = tids.join(QLatin1Char(','));
+    game["conceptId"] = d.value("conceptId").toString().trimmed();
+    game["fromStore"] = true;
+    game["playDurationText"] = QStringLiteral("商店奖杯预览");
+    QStringList fbQueries;
+    if (!title.isEmpty()) fbQueries.append(title);
+    if (!enTitle.isEmpty() && enTitle != title) fbQueries.append(enTitle);
+    game["fallbackTrophyQuery"] = fbQueries.join(QLatin1Char('|'));
+    if (!title.isEmpty())
+        game["bundleTitle"] = title;
+
+    auto extractBundleSubQueries = [](const QString &bTitle, const QString &bEnTitle, const QString &desc) {
+        QStringList subs;
+        static const QRegularExpression bulletRe(QStringLiteral("^\\s*(?:[•·●▪\\-*]|\\d+[.、\\)])\\s*(.+)$"));
+        static const QRegularExpression nonGameRe(
+            QStringLiteral("^(?:PS4|PS5|DualSense|DualShock|HDR|4K|120\\s*Hz|FPS|支持|包含|需要|必须|注意|警告|语言|语音|字幕|下载|容量|空间|在线|线上|多人|单人|网络|会员|特典|奖励|预购|升级|版本|存档|适用|兼容性|内容|以下|请|若|如|免责|Available|Includes|Requires|Features|Compatible|Internet|PlayStation\\s*Plus)"),
+            QRegularExpression::CaseInsensitiveOption);
+
+        const QStringList lines = desc.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &rawLine : lines) {
+            const auto bm = bulletRe.match(rawLine);
+            if (!bm.hasMatch())
+                continue;
+            const QString body = bm.captured(1).simplified().trimmed();
+            if (body.isEmpty())
+                continue;
+
+            QString cand;
+            const int fullColon = body.indexOf(QChar(0xFF1A));
+            if (fullColon >= 2 && fullColon <= 80) {
+                cand = body.left(fullColon).trimmed();
+            } else {
+                static const QRegularExpression sepRe(QStringLiteral(":\\s+|\\s+[—–-]\\s+"));
+                QList<int> sepPositions;
+                auto it = sepRe.globalMatch(body);
+                while (it.hasNext()) {
+                    const int pos = it.next().capturedStart();
+                    if (pos >= 2 && pos <= 80)
+                        sepPositions.append(pos);
+                }
+                if (sepPositions.size() >= 2) {
+                    cand = body.left(sepPositions.at(1)).trimmed();
+                } else if (sepPositions.size() == 1) {
+                    const int p0 = sepPositions.first();
+                    const QString tail = body.mid(p0 + 1).trimmed();
+                    cand = (tail.size() > 24 || tail.contains(QRegularExpression(QStringLiteral("[\\x{4E00}-\\x{9FFF}]"))))
+                               ? body.left(p0).trimmed()
+                               : body;
+                } else if (body.size() <= 60) {
+                    cand = body;
+                }
+            }
+
+            cand.remove(QRegularExpression(QStringLiteral("[™®©《》]")));
+            cand = cand.simplified().trimmed();
+            if (cand.size() < 3 || cand.size() > 70)
+                continue;
+            if (nonGameRe.match(cand).hasMatch())
+                continue;
+            if (!subs.contains(cand))
+                subs.append(cand);
+            if (subs.size() >= 6)
+                break;
+        }
+
+        if (subs.size() >= 2)
+            return subs;
+
+        static const QRegularExpression bundleTitleRe(
+            QStringLiteral("(三部曲|合集|合辑|套装|组合包|trilogy|collection|anthology|bundle)"),
+            QRegularExpression::CaseInsensitiveOption);
+        if (bundleTitleRe.match(bTitle).hasMatch() || bundleTitleRe.match(bEnTitle).hasMatch()) {
+            QString base = !bEnTitle.isEmpty() ? bEnTitle : bTitle;
+            base.remove(QRegularExpression(QStringLiteral("\\s*\\([^\\)]*\\)\\s*$")));
+            const int colonPos = base.indexOf(QRegularExpression(QStringLiteral("[：:]")));
+            QString series;
+            if (colonPos >= 3) {
+                series = base.left(colonPos).trimmed();
+            } else {
+                series = base;
+                series.replace(bundleTitleRe, QString());
+                series.remove(QRegularExpression(QStringLiteral("(最终版|最终|终极版|终极|重制版|重制|Definitive Edition|Remastered|The\\s+|–|—|-)+$"),
+                                                 QRegularExpression::CaseInsensitiveOption));
+                series = series.simplified().trimmed();
+            }
+            if (series.size() >= 3)
+                return QStringList{ QStringLiteral("__SERIES__:") + series };
+        }
+        return QStringList{};
+    };
+    const QStringList bundleSubs = extractBundleSubQueries(title, enTitle, d.value("description").toString());
+
+    // Check active account's play history & currently loaded friend games for an already-known npCommunicationId
+    auto normTitleKey = [](QString s) {
+        s.remove(QRegularExpression(QStringLiteral("[™®©《》：:·\\-\\s\\(\\)]")));
+        return s.toLower();
+    };
+    const QString kZh = normTitleKey(title);
+    const QString kEn = normTitleKey(enTitle);
+    QList<QVariantList> candidateLists;
+    if (settings) {
+        const QString aid = settings->GetActivePsnAccountId();
+        if (!aid.isEmpty() && psn_history_cache.contains(aid))
+            candidateLists.append(psn_history_cache.value(aid));
+    }
+    if (!psn_friend_games.isEmpty())
+        candidateLists.append(psn_friend_games);
+
+    for (const QVariantList &clist : candidateLists) {
+        bool matched = false;
+        for (const QVariant &cv : clist) {
+            const QVariantMap cm = cv.toMap();
+            const QString commId = cm.value("npCommunicationId").toString().trimmed();
+            if (commId.isEmpty())
+                continue;
+            const QString cTid = cm.value("titleId").toString().trimmed();
+            const QString cName = normTitleKey(cm.value("name").toString());
+            if ((!cTid.isEmpty() && tids.contains(cTid))
+                    || (!kZh.isEmpty() && cName == kZh)
+                    || (!kEn.isEmpty() && cName == kEn)) {
+                game["npCommunicationId"] = commId;
+                game["npServiceName"] = cm.value("npServiceName").toString().trimmed();
+                if (!cm.value("targetUserId").toString().isEmpty())
+                    game["targetUserId"] = cm.value("targetUserId").toString();
+                if (!cTid.isEmpty())
+                    game["titleId"] = cTid;
+                matched = true;
+                break;
+            }
+        }
+        if (matched)
+            break;
+    }
+
+    openGameTrophies(game, true);
+    if (!bundleSubs.isEmpty()) {
+        psn_bundle_resolving = true;
+        psn_api->resolveBundleTrophySets(title, bundleSubs, plats.join(QStringLiteral(" / ")));
+    }
+    emit openGameTrophiesRequested();
+}
+
+void QmlBackend::searchPsnTrophySets(const QString &query)
+{
+    if (!psn_api)
+        return;
+    const QString q = query.trimmed();
+    if (q.isEmpty()) {
+        psn_trophy_set_searching = false;
+        psn_trophy_set_search_results.clear();
+        psn_trophy_set_search_error.clear();
+        emit psnTrophySearchChanged();
+        return;
+    }
+    psn_trophy_set_searching = true;
+    psn_trophy_set_search_error.clear();
+    emit psnTrophySearchChanged();
+    psn_api->searchTrophySets(q);
+}
+
+void QmlBackend::selectPsnTrophySet(const QVariantMap &setItem)
+{
+    const QString commId = setItem.value("npCommunicationId").toString().trimmed();
+    if (commId.isEmpty())
+        return;
+    QVariantMap nextGame = psn_selected_game;
+    if (nextGame.value("bundleTitle").toString().isEmpty() && !nextGame.value("name").toString().isEmpty())
+        nextGame["bundleTitle"] = nextGame.value("name").toString();
+    const QString itemTitle = setItem.value("title").toString().trimmed();
+    if (!itemTitle.isEmpty())
+        nextGame["name"] = itemTitle;
+    const QString iconUrl = setItem.value("iconUrl").toString().trimmed();
+    if (!iconUrl.isEmpty())
+        nextGame["imageUrl"] = iconUrl;
+    const QString plat = setItem.value("platform").toString().trimmed();
+    if (!plat.isEmpty())
+        nextGame["platform"] = plat;
+    nextGame["npCommunicationId"] = commId;
+    nextGame["npServiceName"] = setItem.value("npServiceName").toString().trimmed();
+    nextGame["fromCandidateSwitch"] = true;
+    nextGame.remove("titleId");
+    nextGame.remove("fallbackTrophyQuery");
+    openGameTrophies(nextGame, false);
+}
+
+void QmlBackend::openExternalUrl(const QString &url)
+{
+    const QUrl u(url.trimmed());
+    if (u.isValid() && (u.scheme() == QLatin1String("https") || u.scheme() == QLatin1String("http")))
+        QDesktopServices::openUrl(u);
 }
 
 void PsnConnectionWorker::ConnectPsnConnection(StreamSession *session, const QString &duid, const bool &ps5)

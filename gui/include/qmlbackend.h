@@ -110,6 +110,10 @@ class QmlBackend : public QObject
     Q_PROPERTY(QVariantList psnTitleTrophies READ psnTitleTrophies NOTIFY psnTrophyDetailChanged)
     Q_PROPERTY(bool psnTitleTrophyLoading READ psnTitleTrophyLoading NOTIFY psnTrophyDetailChanged)
     Q_PROPERTY(QString psnTitleTrophyError READ psnTitleTrophyError NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QVariantList psnTrophySetCandidates READ psnTrophySetCandidates NOTIFY psnTrophyDetailChanged)
+    Q_PROPERTY(QVariantList psnTrophySetSearchResults READ psnTrophySetSearchResults NOTIFY psnTrophySearchChanged)
+    Q_PROPERTY(bool psnTrophySetSearching READ psnTrophySetSearching NOTIFY psnTrophySearchChanged)
+    Q_PROPERTY(QString psnTrophySetSearchError READ psnTrophySetSearchError NOTIFY psnTrophySearchChanged)
     Q_PROPERTY(QVariantList psnFriends READ psnFriends NOTIFY psnFriendsChanged)
     Q_PROPERTY(int psnFriendsOnlineCount READ psnFriendsOnlineCount NOTIFY psnFriendsChanged)
     Q_PROPERTY(bool psnFriendsLoading READ psnFriendsLoading NOTIFY psnFriendsChanged)
@@ -126,6 +130,24 @@ class QmlBackend : public QObject
     Q_PROPERTY(bool psnFriendProfileLoading READ psnFriendProfileLoading NOTIFY psnFriendProfileChanged)
     Q_PROPERTY(bool psnFriendTrophiesPrivate READ psnFriendTrophiesPrivate NOTIFY psnFriendProfileChanged)
     Q_PROPERTY(QString psnFriendProfileError READ psnFriendProfileError NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(QString psnStoreRegion READ psnStoreRegion NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantMap psnStoreHome READ psnStoreHome NOTIFY psnStoreChanged)
+    Q_PROPERTY(bool psnStoreHomeLoading READ psnStoreHomeLoading NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreHomeError READ psnStoreHomeError NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreQuery READ psnStoreQuery NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantList psnStoreResults READ psnStoreResults NOTIFY psnStoreChanged)
+    Q_PROPERTY(bool psnStoreSearching READ psnStoreSearching NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreSearchError READ psnStoreSearchError NOTIFY psnStoreChanged)
+    Q_PROPERTY(bool psnStoreDetailOpen READ psnStoreDetailOpen NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantMap psnStoreSelectedGame READ psnStoreSelectedGame NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantMap psnStoreDetail READ psnStoreDetail NOTIFY psnStoreChanged)
+    Q_PROPERTY(bool psnStoreDetailLoading READ psnStoreDetailLoading NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreDetailError READ psnStoreDetailError NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreSubPage READ psnStoreSubPage NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantMap psnStoreSubData READ psnStoreSubData NOTIFY psnStoreChanged)
+    Q_PROPERTY(bool psnStoreSubLoading READ psnStoreSubLoading NOTIFY psnStoreChanged)
+    Q_PROPERTY(QString psnStoreSubError READ psnStoreSubError NOTIFY psnStoreChanged)
+    Q_PROPERTY(QVariantMap psnStoreZhTitles READ psnStoreZhTitles NOTIFY psnStoreZhTitlesChanged)
 
 public:
 
@@ -175,6 +197,10 @@ public:
     QVariantList psnTitleTrophies() const { return psn_title_trophies; }
     bool psnTitleTrophyLoading() const { return psn_title_trophy_loading; }
     QString psnTitleTrophyError() const { return psn_title_trophy_error; }
+    QVariantList psnTrophySetCandidates() const { return psn_trophy_set_candidates; }
+    QVariantList psnTrophySetSearchResults() const { return psn_trophy_set_search_results; }
+    bool psnTrophySetSearching() const { return psn_trophy_set_searching; }
+    QString psnTrophySetSearchError() const { return psn_trophy_set_search_error; }
     QVariantList psnFriends() const;
     int psnFriendsOnlineCount() const;
     bool psnFriendsLoading() const { return psn_friends_loading; }
@@ -261,10 +287,23 @@ public:
     Q_INVOKABLE void authorizePsnHistoryWithNpsso(const QString &npsso);
     Q_INVOKABLE void openNpssoLink();
     Q_INVOKABLE void openGameTrophies(const QVariantMap &game, bool force = false);
+    Q_INVOKABLE void searchPsnTrophySets(const QString &query);
+    Q_INVOKABLE void selectPsnTrophySet(const QVariantMap &setItem);
     Q_INVOKABLE void refreshPsnFriends(bool force = true);
     Q_INVOKABLE void openFriendProfile(const QVariantMap &friendItem, bool force = false);
     Q_INVOKABLE void joinFriendGame(const QVariantMap &friendItem, bool autoStream = false);
     Q_INVOKABLE void clearPsnJoinStatus();
+    Q_INVOKABLE void setPsnStoreRegion(const QString &region);
+    Q_INVOKABLE void loadPsnStoreHome(bool force = false);
+    Q_INVOKABLE void searchPsnStore(const QString &query, const QString &region = QString());
+    Q_INVOKABLE void clearPsnStoreSearch();
+    Q_INVOKABLE void openPsnStoreGame(const QVariantMap &item, bool force = false);
+    Q_INVOKABLE void closePsnStoreDetail();
+    Q_INVOKABLE void openPsnStoreSubPage(const QString &pageKey, const QVariantMap &params = QVariantMap());
+    Q_INVOKABLE void closePsnStoreSubPage();
+    Q_INVOKABLE void jumpToPsnStoreForGame(const QVariantMap &game);
+    Q_INVOKABLE void openPsnStoreGameTrophies(const QVariantMap &detail = QVariantMap());
+    Q_INVOKABLE void openExternalUrl(const QString &url);
 
     QVariantMap psnSelectedFriend() const { return psn_selected_friend; }
     QVariantMap psnFriendProfile() const { return psn_friend_profile; }
@@ -273,6 +312,24 @@ public:
     bool psnFriendProfileLoading() const { return psn_friend_profile_loading; }
     bool psnFriendTrophiesPrivate() const { return psn_friend_trophies_private; }
     QString psnFriendProfileError() const { return psn_friend_profile_error; }
+    QString psnStoreRegion() const { return psn_store_region; }
+    QVariantMap psnStoreHome() const { return psn_store_home; }
+    bool psnStoreHomeLoading() const { return psn_store_home_loading; }
+    QString psnStoreHomeError() const { return psn_store_home_error; }
+    QString psnStoreQuery() const { return psn_store_query; }
+    QVariantList psnStoreResults() const { return psn_store_results; }
+    bool psnStoreSearching() const { return psn_store_searching; }
+    QString psnStoreSearchError() const { return psn_store_search_error; }
+    bool psnStoreDetailOpen() const { return psn_store_detail_open; }
+    QVariantMap psnStoreSelectedGame() const { return psn_store_selected_game; }
+    QVariantMap psnStoreDetail() const { return psn_store_detail; }
+    bool psnStoreDetailLoading() const { return psn_store_detail_loading; }
+    QString psnStoreDetailError() const { return psn_store_detail_error; }
+    QString psnStoreSubPage() const { return psn_store_sub_page; }
+    QVariantMap psnStoreSubData() const { return psn_store_sub_data; }
+    bool psnStoreSubLoading() const { return psn_store_sub_loading; }
+    QString psnStoreSubError() const { return psn_store_sub_error; }
+    QVariantMap psnStoreZhTitles() const { return psn_store_zh_titles; }
     Q_INVOKABLE bool navigateFocus(int qt_key);
     Q_INVOKABLE void stopAutoConnect();
     Q_INVOKABLE void setConsolePin(int index, QString console_pin);
@@ -320,10 +377,15 @@ signals:
     void updatingPsnHostsChanged();
     void psnHistoryChanged();
     void psnTrophyDetailChanged();
+    void psnTrophySearchChanged();
     void psnFriendsChanged();
     void psnFriendProfileChanged();
     void psnCanClientsChanged();
     void psnJoinStateChanged();
+    void psnStoreChanged();
+    void psnStoreZhTitlesChanged();
+    void openPsnStoreRequested();
+    void openGameTrophiesRequested();
     void psnCredsExpired();
     void autoConnectChanged();
     void wakeupStartInitiated();
@@ -458,6 +520,11 @@ private:
     bool psn_detail_pending_auth = false;
     QString psn_title_trophy_error;
     QVariantMap psn_pending_detail_game;
+    QVariantList psn_trophy_set_candidates;
+    bool psn_bundle_resolving = false;
+    QVariantList psn_trophy_set_search_results;
+    bool psn_trophy_set_searching = false;
+    QString psn_trophy_set_search_error;
     struct FriendProfileCacheEntry {
         QVariantMap profile;
         QVariantMap trophySummary;
@@ -474,8 +541,32 @@ private:
     bool psn_friend_profile_pending_auth = false;
     QString psn_friend_profile_error;
     QString psn_pending_friend_account_id;
+    QString psn_store_region = QStringLiteral("HK");
+    QVariantMap psn_store_home;
+    bool psn_store_home_loading = false;
+    QString psn_store_home_error;
+    QString psn_store_query;
+    QVariantList psn_store_results;
+    bool psn_store_searching = false;
+    QString psn_store_search_error;
+    bool psn_store_detail_open = false;
+    QVariantMap psn_store_selected_game;
+    QVariantMap psn_store_detail;
+    bool psn_store_detail_loading = false;
+    QString psn_store_detail_error;
+    QString psn_store_sub_page;
+    QVariantMap psn_store_sub_params;
+    QVariantMap psn_store_sub_data;
+    bool psn_store_sub_loading = false;
+    QString psn_store_sub_error;
+    QVariantMap psn_store_zh_titles;
+    bool psn_store_auto_open_first = false;
+    QString psn_store_auto_open_target_name;
+    bool psn_store_jump_pending_auth = false;
+    QVariantMap psn_store_pending_jump_game;
+    QHash<QString, QString> psn_store_title_concept_map;
     void setupPsnApiClient();
-    void ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode); // 0=history, 1=detail, 2=friends, 3=join, 4=friend_profile
+    void ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode); // 0=history, 1=detail, 2=friends, 3=join, 4=friend_profile, 5=store_jump
 #ifdef Q_OS_WINDOWS
     WebView2LoginSession webview2_login;
     QTimer *webview2_poll_timer = {};

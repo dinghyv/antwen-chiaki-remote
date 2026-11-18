@@ -206,6 +206,7 @@ Item {
     Image {
         anchors.fill: parent
         source: "qrc:/desktop/images/main-bg.png"
+        sourceSize: Qt.size(1280, 720)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         smooth: true
@@ -233,6 +234,7 @@ Item {
             Image {
                 anchors.fill: parent
                 source: "qrc:/desktop/images/sidebar-bg.png"
+                sourceSize: Qt.size(480, 854)
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 smooth: true
@@ -1094,6 +1096,8 @@ Item {
                                             id: settingsAcctAvatar
                                             anchors.fill: parent
                                             anchors.margins: 1
+                                            decodeWidth: 80
+                                            decodeHeight: 80
                                             imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
                                         }

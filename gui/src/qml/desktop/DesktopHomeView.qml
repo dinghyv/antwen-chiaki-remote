@@ -8,7 +8,13 @@ import org.streetpea.chiaking
 Item {
     id: homeView
 
-    property int activeNavTab: 0 // 0: 主机列表, 1: 游玩历史与成就, 2: 好友动态, 3: 账户与同步
+    property int activeNavTab: 0 // 0: 主机列表, 1: 游玩历史与成就, 2: 好友动态, 3: PS 商店, 4: 账户与同步
+    Connections {
+        target: Chiaki
+        function onOpenPsnStoreRequested() {
+            homeView.switchNavTab(3);
+        }
+    }
     property bool psnLoginPending: false
     property string psnStatusText: ""
     property bool psnStatusError: false
@@ -18,10 +24,16 @@ Item {
     property real sidebarWidth: 274
     property string historyPlatformFilter: "ALL" // ALL | PS5 | PS4
     property string historySortBy: "recent" // recent | playtime
+    readonly property int historyPageSize: 30
+    property int historyPage: 1
+    onHistoryPlatformFilterChanged: { historyPage = 1; if (homeScroll && homeScroll.contentItem) homeScroll.contentItem.contentY = 0; }
+    onHistorySortByChanged: { historyPage = 1; if (homeScroll && homeScroll.contentItem) homeScroll.contentItem.contentY = 0; }
     property string friendsFilter: "ALL" // ALL | ONLINE | IN_GAME | JOINABLE
     property string friendsSearch: ""
-    onFriendsFilterChanged: friendsFlick.contentY = 0
-    onFriendsSearchChanged: friendsFlick.contentY = 0
+    readonly property int friendsPageSize: 30
+    property int friendsPage: 1
+    onFriendsFilterChanged: { friendsPage = 1; if (friendsFlick) friendsFlick.contentY = 0; }
+    onFriendsSearchChanged: { friendsPage = 1; if (friendsFlick) friendsFlick.contentY = 0; }
     property int menuHostIndex: -1
     property var menuHostData: null
     property real menuX: 0
@@ -76,6 +88,23 @@ Item {
         return out;
     }
 
+    readonly property int historyTotalPages: Math.max(1, Math.ceil(filteredHistoryGames.length / historyPageSize))
+    readonly property int historyCurrentPage: Math.min(Math.max(1, historyPage), historyTotalPages)
+    readonly property var pagedHistoryGames: {
+        const src = filteredHistoryGames;
+        const start = (historyCurrentPage - 1) * historyPageSize;
+        return src.slice(start, start + historyPageSize);
+    }
+
+    function setHistoryPage(pageNum) {
+        const clamped = Math.min(Math.max(1, pageNum), historyTotalPages);
+        if (historyPage !== clamped) {
+            historyPage = clamped;
+            if (homeScroll && homeScroll.contentItem)
+                homeScroll.contentItem.contentY = 0;
+        }
+    }
+
     readonly property var filteredFriends: {
         const src = Chiaki.psnFriends || [];
         const q = friendsSearch.trim().toLowerCase();
@@ -97,6 +126,23 @@ Item {
             out.push(f);
         }
         return out;
+    }
+
+    readonly property int friendsTotalPages: Math.max(1, Math.ceil(filteredFriends.length / friendsPageSize))
+    readonly property int friendsCurrentPage: Math.min(Math.max(1, friendsPage), friendsTotalPages)
+    readonly property var pagedFriends: {
+        const src = filteredFriends;
+        const start = (friendsCurrentPage - 1) * friendsPageSize;
+        return src.slice(start, start + friendsPageSize);
+    }
+
+    function setFriendsPage(pageNum) {
+        const clamped = Math.min(Math.max(1, pageNum), friendsTotalPages);
+        if (friendsPage !== clamped) {
+            friendsPage = clamped;
+            if (friendsFlick)
+                friendsFlick.contentY = 0;
+        }
     }
 
     function openHostMenu(hostIdx, hostData, btnItem) {
@@ -148,6 +194,8 @@ Item {
         pageAppearAnim.restart();
         if (tabIndex === 2)
             Chiaki.refreshPsnFriends(false);
+        else if (tabIndex === 3 && !Chiaki.psnStoreDetailOpen && (Chiaki.psnStoreQuery || "") === "")
+            Chiaki.loadPsnStoreHome(false);
     }
 
     Keys.onEscapePressed: (event) => {
@@ -252,22 +300,13 @@ Item {
             anchors.fill: parent
             anchors.margins: -18
             source: "qrc:/desktop/images/main-bg.png"
+            sourceSize: Qt.size(1280, 720)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             smooth: true
-            transformOrigin: Item.Center
 
-            property real breathScale: 1.0
-            scale: breathScale
             x: -18 - homeView.activeNavTab * 10
             Behavior on x { NumberAnimation { duration: 480; easing.type: Easing.OutCubic } }
-
-            SequentialAnimation on breathScale {
-                running: homeView.visible
-                loops: Animation.Infinite
-                NumberAnimation { from: 1.0; to: 1.032; duration: 7500; easing.type: Easing.InOutSine }
-                NumberAnimation { from: 1.032; to: 1.0; duration: 7500; easing.type: Easing.InOutSine }
-            }
         }
 
         // Subtle atmospheric dimming overlay so glass cards stay legible
@@ -299,17 +338,11 @@ Item {
                 anchors.fill: parent
                 anchors.margins: -8
                 source: "qrc:/desktop/images/sidebar-bg.png"
+                sourceSize: Qt.size(480, 854)
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 smooth: true
                 opacity: 0.92
-
-                SequentialAnimation on scale {
-                    running: homeView.visible
-                    loops: Animation.Infinite
-                    NumberAnimation { from: 1.0; to: 1.035; duration: 8200; easing.type: Easing.InOutSine }
-                    NumberAnimation { from: 1.035; to: 1.0; duration: 8200; easing.type: Easing.InOutSine }
-                }
             }
 
             Rectangle {
@@ -373,8 +406,9 @@ Item {
                     spacing: 10
 
                     Image {
-                        source: "qrc:/desktop/icons/ps-logo.svg"
-                        sourceSize: Qt.size(28, 28)
+                        source: "qrc:/desktop/images/antwen-logo.png"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
                     }
@@ -384,7 +418,7 @@ Item {
                         spacing: 1
 
                         Text {
-                            text: "PS Remote Play 管理器"
+                            text: "Antwen Remote"
                             font.bold: true
                             font.pixelSize: 14
                             color: "#ffffff"
@@ -393,7 +427,7 @@ Item {
                         }
 
                         Text {
-                            text: "远程畅玩 · 主机管理 · 游戏成就"
+                            text: "远程畅玩 · 主机管理 · 游戏奖杯"
                             font.pixelSize: 10
                             color: "#93c5fd"
                             opacity: 0.8
@@ -417,9 +451,10 @@ Item {
                     Repeater {
                         model: [
                             { title: "主机列表", icon: "qrc:/desktop/icons/gamepad.svg", tabIdx: 0 },
-                            { title: "游玩历史与成就", icon: "qrc:/desktop/icons/history.svg", tabIdx: 1 },
+                            { title: "游玩历史与奖杯", icon: "qrc:/desktop/icons/history.svg", tabIdx: 1 },
                             { title: "好友动态", icon: "qrc:/desktop/icons/globe.svg", tabIdx: 2 },
-                            { title: "账户与同步", icon: "qrc:/desktop/icons/user.svg", tabIdx: 3 }
+                            { title: "PS 商店", icon: "qrc:/desktop/icons/store.svg", tabIdx: 3 },
+                            { title: "账户与同步", icon: "qrc:/desktop/icons/user.svg", tabIdx: 4 }
                         ]
 
                         delegate: Rectangle {
@@ -705,6 +740,8 @@ Item {
                                 id: bottomAvatarImg
                                 anchors.fill: parent
                                 anchors.margins: 1
+                                decodeWidth: 96
+                                decodeHeight: 96
                                 imageUrl: homeView.activeAccount ? (homeView.activeAccount.avatar_url || "") : ""
                                 fillMode: Image.PreserveAspectCrop
                             }
@@ -898,42 +935,36 @@ Item {
 
                         Image {
                             source: homeView.activeNavTab === 0
-                                    ? "qrc:/desktop/icons/ps-logo.svg"
+                                    ? "qrc:/desktop/icons/ps5-logo.svg"
                                     : (homeView.activeNavTab === 1
                                        ? "qrc:/desktop/icons/trophy.svg"
-                                       : (homeView.activeNavTab === 2 ? "qrc:/desktop/icons/globe.svg" : "qrc:/desktop/icons/user.svg"))
-                            sourceSize: Qt.size(22, 22)
-                            Layout.preferredWidth: 22
-                            Layout.preferredHeight: 22
+                                       : (homeView.activeNavTab === 2
+                                          ? "qrc:/desktop/icons/globe.svg"
+                                          : (homeView.activeNavTab === 3 ? "qrc:/desktop/icons/store.svg" : "qrc:/desktop/icons/user.svg")))
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
                         }
 
                         Text {
                             text: homeView.activeNavTab === 0
                                   ? "主机列表"
                                   : (homeView.activeNavTab === 1
-                                     ? "游玩历史与成就"
-                                     : (homeView.activeNavTab === 2 ? "好友动态" : "账户与同步"))
+                                     ? "游玩历史与奖杯"
+                                     : (homeView.activeNavTab === 2
+                                        ? "好友动态"
+                                        : (homeView.activeNavTab === 3 ? "PS 商店" : "账户与同步")))
                             font.bold: true
                             font.pixelSize: 20
                             color: "#ffffff"
                         }
 
-                        RowLayout {
+                        Text {
                             visible: Chiaki.updatingPsnHosts && homeView.activeNavTab === 0
-                            spacing: 8
-
-                            DesktopLoadingDots {
-                                width: 68
-                                dotCount: 4
-                                dotSize: 4
-                                running: visible
-                            }
-
-                            Text {
-                                text: "正在同步主机..."
-                                font.pixelSize: 12
-                                color: "#60a5fa"
-                            }
+                            text: "正在同步主机..."
+                            font.pixelSize: 12
+                            color: "#60a5fa"
                         }
 
                         Item { Layout.fillWidth: true }
@@ -991,7 +1022,7 @@ Item {
 
                     ColumnLayout {
                         id: homeCol
-                        width: homeScroll.availableWidth
+                        width: Math.max(320, homeScroll.width - 12)
                         spacing: 18
 
                         Item { implicitHeight: 2 }
@@ -1142,6 +1173,7 @@ Item {
                                             source: modelData.ps5 === false
                                                     ? "qrc:/desktop/images/host-card-ps4.png"
                                                     : "qrc:/desktop/images/host-card-ps5.png"
+                                            sourceSize: Qt.size(720, 360)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             smooth: true
@@ -1432,28 +1464,17 @@ Item {
 
                                 Item { Layout.fillWidth: true }
 
-                                RowLayout {
+                                Text {
                                     visible: Chiaki.psnHistoryLoading
-                                    spacing: 8
-
-                                    DesktopLoadingDots {
-                                        width: 68
-                                        dotCount: 4
-                                        dotSize: 4
-                                        running: visible
-                                    }
-
-                                    Text {
-                                        text: "正在同步游玩记录..."
-                                        font.pixelSize: 12
-                                        color: "#60a5fa"
-                                    }
+                                    text: "正在同步游玩记录..."
+                                    font.pixelSize: 12
+                                    color: "#60a5fa"
                                 }
 
                                 DesktopButton {
                                     visible: homeView.activeNavTab === 0 && homeView.recentPlayedGames.length > 0
                                     flat: true
-                                    text: "全部成就与历史 →"
+                                    text: "全部奖杯与历史 →"
                                     hPadding: 10
                                     implicitHeight: 30
                                     onClicked: homeView.switchNavTab(1)
@@ -1625,7 +1646,7 @@ Item {
 
                                     Text {
                                         Layout.alignment: Qt.AlignHCenter
-                                        text: "正在加载游玩历史与奖杯成就..."
+                                        text: "正在加载游玩历史与奖杯..."
                                         font.bold: true
                                         font.pixelSize: 13
                                         color: "#e2e8f0"
@@ -1633,7 +1654,7 @@ Item {
 
                                     Text {
                                         Layout.alignment: Qt.AlignHCenter
-                                        text: "正在从 PSN 拉取最近游玩记录与成就进度，请稍候"
+                                        text: "正在从 PSN 拉取最近游玩记录与奖杯进度，请稍候"
                                         font.pixelSize: 11
                                         color: "#94a3b8"
                                     }
@@ -1684,26 +1705,37 @@ Item {
                                 color: "#94a3b8"
                             }
 
-                            // Game History Cards Grid
-                            Flow {
+                            // Game History Cards Grid (deterministic Grid layout avoids Qt Flow polish loops)
+                            Grid {
                                 id: historyFlow
                                 Layout.fillWidth: true
-                                spacing: 14
                                 visible: (homeView.activeNavTab === 0 ? homeView.recentPlayedGames.length : homeView.filteredHistoryGames.length) > 0
 
-                                property int cardWidth: {
+                                readonly property int spacing: 14
+                                readonly property int cols: {
                                     const avail = Math.max(300, historyFlow.width);
-                                    const cols = Math.max(1, Math.min(3, Math.floor((avail + spacing) / (300 + spacing))));
+                                    return Math.max(1, Math.min(3, Math.floor((avail + spacing) / (300 + spacing))));
+                                }
+                                readonly property int cardWidth: {
+                                    const avail = Math.max(300, historyFlow.width);
                                     return Math.floor((avail - spacing * (cols - 1)) / cols);
                                 }
+                                readonly property int cardHeight: homeView.activeNavTab === 0 ? 94 : 116
+                                readonly property int rowCount: cols > 0 ? Math.ceil(historyRep.count / cols) : 0
+
+                                columns: cols
+                                columnSpacing: spacing
+                                rowSpacing: spacing
+                                Layout.preferredHeight: rowCount > 0 ? (rowCount * cardHeight + (rowCount - 1) * spacing) : 0
 
                                 Repeater {
-                                    model: homeView.activeNavTab === 0 ? homeView.recentPlayedGames : homeView.filteredHistoryGames
+                                    id: historyRep
+                                    model: homeView.activeNavTab === 0 ? homeView.recentPlayedGames : homeView.pagedHistoryGames
 
                                     delegate: Item {
                                         id: gameCard
                                         width: historyFlow.cardWidth
-                                        height: homeView.activeNavTab === 0 ? 94 : 116
+                                        height: historyFlow.cardHeight
                                         activeFocusOnTab: true
                                         transformOrigin: Item.Center
 
@@ -1778,6 +1810,8 @@ Item {
                                                     DesktopRemoteImage {
                                                         anchors.fill: parent
                                                         anchors.margins: 1
+                                                        decodeWidth: 160
+                                                        decodeHeight: 160
                                                         imageUrl: modelData.imageUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
                                                     }
@@ -1817,6 +1851,31 @@ Item {
                                                                 color: "#ffffff"
                                                             }
                                                         }
+
+                                                        Rectangle {
+                                                            visible: homeView.activeNavTab === 1
+                                                            implicitWidth: gStoreLbl.implicitWidth + 12
+                                                            implicitHeight: 19
+                                                            radius: 9.5
+                                                            color: gStoreHover.hovered ? "#1d4ed8" : "#162d57"
+                                                            border.width: 1
+                                                            border.color: gStoreHover.hovered ? "#60a5fa" : "#2d4c80"
+
+                                                            HoverHandler { id: gStoreHover; cursorShape: Qt.PointingHandCursor }
+                                                            MouseArea {
+                                                                anchors.fill: parent
+                                                                onClicked: Chiaki.jumpToPsnStoreForGame(modelData)
+                                                            }
+
+                                                            Text {
+                                                                id: gStoreLbl
+                                                                anchors.centerIn: parent
+                                                                text: "PS 商店"
+                                                                font.bold: true
+                                                                font.pixelSize: 10
+                                                                color: "#bae6fd"
+                                                            }
+                                                        }
                                                     }
 
                                                     Text {
@@ -1848,7 +1907,7 @@ Item {
                                                             spacing: 6
 
                                                             Text {
-                                                                text: "成就 " + (modelData.trophyProgress || 0) + "%  ("
+                                                                text: "奖杯 " + (modelData.trophyProgress || 0) + "%  ("
                                                                       + (modelData.earnedTotal || 0) + "/" + (modelData.definedTotal || 0) + ")"
                                                                 font.pixelSize: 11
                                                                 color: "#7dd3fc"
@@ -1892,7 +1951,7 @@ Item {
 
                                                     Text {
                                                         visible: homeView.activeNavTab === 1 && !modelData.hasTrophies
-                                                        text: "点击查看游戏奖杯与成就详情 →"
+                                                        text: "点击查看游戏奖杯详情 →"
                                                         font.pixelSize: 11
                                                         color: "#93c5fd"
                                                     }
@@ -1900,6 +1959,62 @@ Item {
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            // History Pagination Bar (Tab 1, 30 per page)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: homeView.activeNavTab === 1 && homeView.filteredHistoryGames.length > 0
+                                spacing: 10
+
+                                Text {
+                                    text: {
+                                        const total = homeView.filteredHistoryGames.length;
+                                        const start = (homeView.historyCurrentPage - 1) * homeView.historyPageSize + 1;
+                                        const end = Math.min(total, homeView.historyCurrentPage * homeView.historyPageSize);
+                                        return "显示第 " + start + "-" + end + " 款，共 " + total + " 款 · 第 "
+                                               + homeView.historyCurrentPage + " / " + homeView.historyTotalPages + " 页（每页 30 款）";
+                                    }
+                                    font.pixelSize: 12
+                                    color: "#94a3b8"
+                                    Layout.fillWidth: true
+                                }
+
+                                DesktopButton {
+                                    visible: homeView.historyTotalPages > 1
+                                    text: "首页"
+                                    enabled: homeView.historyCurrentPage > 1
+                                    implicitHeight: 30
+                                    hPadding: 12
+                                    onClicked: homeView.setHistoryPage(1)
+                                }
+
+                                DesktopButton {
+                                    visible: homeView.historyTotalPages > 1
+                                    text: "上一页"
+                                    enabled: homeView.historyCurrentPage > 1
+                                    implicitHeight: 30
+                                    hPadding: 14
+                                    onClicked: homeView.setHistoryPage(homeView.historyCurrentPage - 1)
+                                }
+
+                                DesktopButton {
+                                    visible: homeView.historyTotalPages > 1
+                                    text: "下一页"
+                                    enabled: homeView.historyCurrentPage < homeView.historyTotalPages
+                                    implicitHeight: 30
+                                    hPadding: 14
+                                    onClicked: homeView.setHistoryPage(homeView.historyCurrentPage + 1)
+                                }
+
+                                DesktopButton {
+                                    visible: homeView.historyTotalPages > 1
+                                    text: "末页"
+                                    enabled: homeView.historyCurrentPage < homeView.historyTotalPages
+                                    implicitHeight: 30
+                                    hPadding: 12
+                                    onClicked: homeView.setHistoryPage(homeView.historyTotalPages)
                                 }
                             }
                         }
@@ -1976,22 +2091,11 @@ Item {
                                 }
                             }
 
-                            RowLayout {
+                            Text {
                                 visible: Chiaki.psnFriendsLoading
-                                spacing: 8
-
-                                DesktopLoadingDots {
-                                    width: 68
-                                    dotCount: 4
-                                    dotSize: 4
-                                    running: visible
-                                }
-
-                                Text {
-                                    text: "正在同步好友动态..."
-                                    font.pixelSize: 12
-                                    color: "#60a5fa"
-                                }
+                                text: "正在同步好友动态..."
+                                font.pixelSize: 12
+                                color: "#60a5fa"
                             }
 
                             DesktopButton {
@@ -2302,7 +2406,7 @@ Item {
                             readonly property real cardWidth: Math.max(260, Math.floor((width - spacing * (columnsCount - 1)) / columnsCount))
 
                             Repeater {
-                                model: homeView.filteredFriends
+                                model: homeView.pagedFriends
 
                                 delegate: Item {
                                     id: friendCard
@@ -2380,6 +2484,8 @@ Item {
                                                     DesktopRemoteImage {
                                                         id: friendAvatarImg
                                                         anchors.fill: parent
+                                                        decodeWidth: 96
+                                                        decodeHeight: 96
                                                         imageUrl: friendCard.modelData.avatarUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
                                                     }
@@ -2496,6 +2602,8 @@ Item {
                                                         DesktopRemoteImage {
                                                             id: friendGameIconImg
                                                             anchors.fill: parent
+                                                            decodeWidth: 96
+                                                            decodeHeight: 96
                                                             imageUrl: friendCard.modelData.gameIconUrl || ""
                                                             fillMode: Image.PreserveAspectCrop
                                                         }
@@ -2621,16 +2729,86 @@ Item {
                             }
                         }
 
+                        // Friends Pagination Bar (30 per page)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 24
+                            Layout.rightMargin: 24
+                            visible: homeView.filteredFriends.length > 0
+                            spacing: 10
+
+                            Text {
+                                text: {
+                                    const total = homeView.filteredFriends.length;
+                                    const start = (homeView.friendsCurrentPage - 1) * homeView.friendsPageSize + 1;
+                                    const end = Math.min(total, homeView.friendsCurrentPage * homeView.friendsPageSize);
+                                    return "显示第 " + start + "-" + end + " 位，共 " + total + " 位 · 第 "
+                                           + homeView.friendsCurrentPage + " / " + homeView.friendsTotalPages + " 页（每页 30 位）";
+                                }
+                                font.pixelSize: 12
+                                color: "#94a3b8"
+                                Layout.fillWidth: true
+                            }
+
+                            DesktopButton {
+                                visible: homeView.friendsTotalPages > 1
+                                text: "首页"
+                                enabled: homeView.friendsCurrentPage > 1
+                                implicitHeight: 30
+                                hPadding: 12
+                                onClicked: homeView.setFriendsPage(1)
+                            }
+
+                            DesktopButton {
+                                visible: homeView.friendsTotalPages > 1
+                                text: "上一页"
+                                enabled: homeView.friendsCurrentPage > 1
+                                implicitHeight: 30
+                                hPadding: 14
+                                onClicked: homeView.setFriendsPage(homeView.friendsCurrentPage - 1)
+                            }
+
+                            DesktopButton {
+                                visible: homeView.friendsTotalPages > 1
+                                text: "下一页"
+                                enabled: homeView.friendsCurrentPage < homeView.friendsTotalPages
+                                implicitHeight: 30
+                                hPadding: 14
+                                onClicked: homeView.setFriendsPage(homeView.friendsCurrentPage + 1)
+                            }
+
+                            DesktopButton {
+                                visible: homeView.friendsTotalPages > 1
+                                text: "末页"
+                                enabled: homeView.friendsCurrentPage < homeView.friendsTotalPages
+                                implicitHeight: 30
+                                hPadding: 12
+                                onClicked: homeView.setFriendsPage(homeView.friendsTotalPages)
+                            }
+                        }
+
                         Item { implicitHeight: 24 }
                     }
                 }
 
                 // ========================================================
-                // Tab 3: PSN Accounts & Sync Management View
+                // Tab 3: PS Store View (Lazy-loaded on demand)
+                // ========================================================
+                Loader {
+                    id: storeViewLoader
+                    visible: homeView.activeNavTab === 3
+                    active: homeView.activeNavTab === 3
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    source: "DesktopPsStoreView.qml"
+                }
+
+                // ========================================================
+                // Tab 4: PSN Accounts & Sync Management View
                 // ========================================================
                 ScrollView {
                     id: accountsScroll
-                    visible: homeView.activeNavTab === 3
+                    visible: homeView.activeNavTab === 4
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -2697,6 +2875,8 @@ Item {
                                             id: tab2AvImg
                                             anchors.fill: parent
                                             anchors.margins: 1
+                                            decodeWidth: 96
+                                            decodeHeight: 96
                                             imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
                                         }
@@ -2891,6 +3071,8 @@ Item {
                                 id: popAv
                                 anchors.fill: parent
                                 anchors.margins: 1
+                                decodeWidth: 64
+                                decodeHeight: 64
                                 imageUrl: modelData.avatar_url || ""
                                 fillMode: Image.PreserveAspectCrop
                             }
