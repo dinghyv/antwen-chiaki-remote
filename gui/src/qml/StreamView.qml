@@ -166,11 +166,12 @@ Item {
                 bottom: parent.bottom
             }
 
-            BusyIndicator {
+            DesktopUI.DesktopLoadingDots {
                 id: spinner
                 anchors.centerIn: parent
-                width: 70
-                height: width
+                width: 280
+                dotCount: 5
+                dotSize: 8
                 visible: sessionLoading
                 running: sessionLoading
             }

@@ -159,7 +159,9 @@ Item {
                 }
 
                 Text {
-                    text: "游戏成就与奖杯详情"
+                    text: (trophyPage.gameInfo && trophyPage.gameInfo.ownerLabel)
+                          ? (trophyPage.gameInfo.ownerLabel + " · 游戏成就与奖杯详情")
+                          : "游戏成就与奖杯详情"
                     font.bold: true
                     font.pixelSize: 15
                     color: "#f3f4f6"
@@ -167,11 +169,22 @@ Item {
                     elide: Text.ElideRight
                 }
 
-                Text {
+                RowLayout {
                     visible: Chiaki.psnTitleTrophyLoading
-                    text: "正在同步奖杯明细..."
-                    font.pixelSize: 12
-                    color: "#60a5fa"
+                    spacing: 8
+
+                    DesktopLoadingDots {
+                        width: 68
+                        dotCount: 4
+                        dotSize: 4
+                        running: visible
+                    }
+
+                    Text {
+                        text: "正在同步奖杯明细..."
+                        font.pixelSize: 12
+                        color: "#60a5fa"
+                    }
                 }
 
                 DesktopButton {
@@ -216,7 +229,6 @@ Item {
                         anchors.margins: 2
                         imageUrl: trophyPage.gameInfo.imageUrl || ""
                         fillMode: Image.PreserveAspectCrop
-                        visible: status === Image.Ready
                     }
 
                     Text {
@@ -423,6 +435,48 @@ Item {
             }
         }
 
+        // Initial Loading Card (prevents blank screen while fetching trophy details)
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 14
+            visible: Chiaki.psnTitleTrophyLoading && trophyPage.rawTrophies.length === 0
+            implicitHeight: 156
+            radius: 12
+            color: "#800a1632"
+            border.color: "#2b4678"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: 12
+
+                DesktopLoadingDots {
+                    Layout.alignment: Qt.AlignHCenter
+                    width: 240
+                    dotCount: 5
+                    dotSize: 7
+                    running: visible
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "正在加载游戏奖杯与达成详情..."
+                    font.bold: true
+                    font.pixelSize: 13
+                    color: "#e2e8f0"
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "正在从 PSN 同步奖杯列表与解锁率，请稍候"
+                    font.pixelSize: 11
+                    color: "#94a3b8"
+                }
+            }
+        }
+
         // Error or Empty Message
         Rectangle {
             Layout.fillWidth: true
@@ -541,8 +595,8 @@ Item {
                             anchors.margins: 2
                             imageUrl: trophyRow.isHiddenTrophy ? "" : (modelData.trophyIconUrl || "")
                             fillMode: Image.PreserveAspectFit
-                            opacity: modelData.earned ? 1.0 : 0.42
-                            visible: !trophyRow.isHiddenTrophy && status === Image.Ready
+                            imageOpacity: modelData.earned ? 1.0 : 0.42
+                            visible: !trophyRow.isHiddenTrophy
                         }
                     }
 

@@ -241,6 +241,10 @@ Item {
         stack.push(gameTrophiesDialogComponent);
     }
 
+    function showFriendProfileDialog() {
+        stack.push(friendProfileDialogComponent);
+    }
+
     Component.onCompleted: {
         if (Chiaki.session)
             stack.replace(stack.get(0), streamViewComponent, {}, StackView.Immediate);
@@ -589,4 +593,5 @@ Item {
     Component { id: registDialogComponent; RootViews.RegistDialog { } }
     Component { id: controllerMappingDialogComponent; RootViews.ControllerMappingDialog { } }
     Component { id: gameTrophiesDialogComponent; DesktopGameTrophiesDialog { } }
+    Component { id: friendProfileDialogComponent; DesktopFriendProfileDialog { } }
 }

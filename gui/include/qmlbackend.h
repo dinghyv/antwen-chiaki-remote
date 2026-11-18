@@ -119,6 +119,13 @@ class QmlBackend : public QObject
     Q_PROPERTY(bool psnJoinInProgress READ psnJoinInProgress NOTIFY psnJoinStateChanged)
     Q_PROPERTY(QString psnJoinStatusMessage READ psnJoinStatusMessage NOTIFY psnJoinStateChanged)
     Q_PROPERTY(bool psnJoinStatusError READ psnJoinStatusError NOTIFY psnJoinStateChanged)
+    Q_PROPERTY(QVariantMap psnSelectedFriend READ psnSelectedFriend NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(QVariantMap psnFriendProfile READ psnFriendProfile NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(QVariantMap psnFriendTrophySummary READ psnFriendTrophySummary NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(QVariantList psnFriendGames READ psnFriendGames NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(bool psnFriendProfileLoading READ psnFriendProfileLoading NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(bool psnFriendTrophiesPrivate READ psnFriendTrophiesPrivate NOTIFY psnFriendProfileChanged)
+    Q_PROPERTY(QString psnFriendProfileError READ psnFriendProfileError NOTIFY psnFriendProfileChanged)
 
 public:
 
@@ -255,8 +262,17 @@ public:
     Q_INVOKABLE void openNpssoLink();
     Q_INVOKABLE void openGameTrophies(const QVariantMap &game, bool force = false);
     Q_INVOKABLE void refreshPsnFriends(bool force = true);
+    Q_INVOKABLE void openFriendProfile(const QVariantMap &friendItem, bool force = false);
     Q_INVOKABLE void joinFriendGame(const QVariantMap &friendItem, bool autoStream = false);
     Q_INVOKABLE void clearPsnJoinStatus();
+
+    QVariantMap psnSelectedFriend() const { return psn_selected_friend; }
+    QVariantMap psnFriendProfile() const { return psn_friend_profile; }
+    QVariantMap psnFriendTrophySummary() const { return psn_friend_trophy_summary; }
+    QVariantList psnFriendGames() const { return psn_friend_games; }
+    bool psnFriendProfileLoading() const { return psn_friend_profile_loading; }
+    bool psnFriendTrophiesPrivate() const { return psn_friend_trophies_private; }
+    QString psnFriendProfileError() const { return psn_friend_profile_error; }
     Q_INVOKABLE bool navigateFocus(int qt_key);
     Q_INVOKABLE void stopAutoConnect();
     Q_INVOKABLE void setConsolePin(int index, QString console_pin);
@@ -305,6 +321,7 @@ signals:
     void psnHistoryChanged();
     void psnTrophyDetailChanged();
     void psnFriendsChanged();
+    void psnFriendProfileChanged();
     void psnCanClientsChanged();
     void psnJoinStateChanged();
     void psnCredsExpired();
@@ -441,8 +458,24 @@ private:
     bool psn_detail_pending_auth = false;
     QString psn_title_trophy_error;
     QVariantMap psn_pending_detail_game;
+    struct FriendProfileCacheEntry {
+        QVariantMap profile;
+        QVariantMap trophySummary;
+        QVariantList games;
+        bool trophiesPrivate = false;
+    };
+    QHash<QString, FriendProfileCacheEntry> psn_friend_profile_cache;
+    QVariantMap psn_selected_friend;
+    QVariantMap psn_friend_profile;
+    QVariantMap psn_friend_trophy_summary;
+    QVariantList psn_friend_games;
+    bool psn_friend_profile_loading = false;
+    bool psn_friend_trophies_private = false;
+    bool psn_friend_profile_pending_auth = false;
+    QString psn_friend_profile_error;
+    QString psn_pending_friend_account_id;
     void setupPsnApiClient();
-    void ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode); // 0=history, 1=detail, 2=friends
+    void ensureAppTokenAndFetch(const PsnAccountEntry &acc, int targetMode); // 0=history, 1=detail, 2=friends, 3=join, 4=friend_profile
 #ifdef Q_OS_WINDOWS
     WebView2LoginSession webview2_login;
     QTimer *webview2_poll_timer = {};

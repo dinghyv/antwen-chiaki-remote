@@ -24,8 +24,12 @@ public:
 	                        const QString &accessToken,
 	                        const QString &npCommunicationId,
 	                        const QString &npServiceName,
-	                        const QString &titleId = QString());
+	                        const QString &titleId = QString(),
+	                        const QString &targetUserId = QString());
 	void fetchFriendsAndPresences(const QString &accountId, const QString &accessToken);
+	void fetchFriendProfileAndTrophies(const QString &accountId,
+	                                   const QString &accessToken,
+	                                   const QString &friendAccountId);
 	void fetchCanClients(const QString &accountId, const QString &accessToken);
 	void sendJoinGameCommand(const QString &accountId,
 	                         const QString &accessToken,
@@ -38,6 +42,7 @@ public:
 	void invalidateHistoryRequests();
 	void invalidateTrophyDetailRequests();
 	void invalidateFriendsRequests();
+	void invalidateFriendProfileRequests();
 
 	static QString formatPlayDurationIso(const QString &isoDuration, qint64 *outSeconds = nullptr);
 	static QString formatIsoDateTimeLocal(const QString &isoDateTime);
@@ -71,6 +76,17 @@ signals:
 	void friendsReady(const QString &accountId, const QVariantList &friends, int onlineCount);
 	void friendsError(const QString &accountId, const QString &error, bool unauthorized);
 
+	void friendProfileReady(const QString &accountId,
+	                        const QString &friendAccountId,
+	                        const QVariantMap &profile,
+	                        const QVariantMap &trophySummary,
+	                        const QVariantList &games,
+	                        bool trophiesPrivate);
+	void friendProfileError(const QString &accountId,
+	                        const QString &friendAccountId,
+	                        const QString &error,
+	                        bool unauthorized);
+
 	void canClientsReady(const QString &accountId, const QVariantList &clients);
 	void joinGameCommandFinished(const QString &accountId,
 	                             const QString &friendName,
@@ -96,10 +112,24 @@ private:
 	void sendPostForm(const QString &url, const QString &basicAuthHeader, const QByteArray &formBody, JsonCallback cb);
 	void exchangeAuthCodeForAppTokens(const QString &accountId, const QString &code);
 
+	struct AccountGamesTrophiesResult {
+		bool unauthorized = false;
+		bool trophiesPrivate = false;
+		QString fatalError;
+		QVariantMap trophySummary;
+		QVariantList games;
+	};
+	void fetchAccountGamesAndTrophies(const QString &targetUserId,
+	                                  const QString &accessToken,
+	                                  bool isFriend,
+	                                  std::function<bool()> isAlive,
+	                                  std::function<void(const AccountGamesTrophiesResult &)> onDone);
+
 	QNetworkAccessManager *nam_ = nullptr;
 	quint64 history_gen_ = 0;
 	quint64 detail_gen_ = 0;
 	quint64 friends_gen_ = 0;
+	quint64 friend_profile_gen_ = 0;
 };
 
 #endif // CHIAKI_PSN_API_CLIENT_H

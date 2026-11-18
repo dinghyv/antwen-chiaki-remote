@@ -1096,12 +1096,11 @@ Item {
                                             anchors.margins: 1
                                             imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
-                                            visible: status === Image.Ready
                                         }
 
                                         Text {
                                             anchors.centerIn: parent
-                                            visible: settingsAcctAvatar.status !== Image.Ready
+                                            visible: settingsAcctAvatar.status !== Image.Ready && !settingsAcctAvatar.loadingActive
                                             text: (modelData.online_id && modelData.online_id.length > 0)
                                                   ? modelData.online_id.charAt(0).toUpperCase()
                                                   : "P"

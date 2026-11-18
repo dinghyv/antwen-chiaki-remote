@@ -72,6 +72,7 @@ QString extractBestAvatar(const QJsonObject &obj)
 QString normalizeTitleKey(const QString &name)
 {
 	QString s = name.toLower().trimmed();
+	s.remove(QRegularExpression(QStringLiteral("\\s*[\\(\\[（]?(?:playstation\\s*[®]?\\s*[345]|ps[345]|ps\\s*vita)[\\)\\]）]?\\s*$")));
 	s.remove(QRegularExpression(QStringLiteral("[\\s\\-_:：·•™®©\\(\\)（）]+")));
 	return s;
 }
@@ -626,52 +627,78 @@ void PsnApiClient::fetchUserProfileAndPresence(const QString &accountId, const Q
 	});
 }
 
-void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, const QString &accessToken)
+void PsnApiClient::fetchAccountGamesAndTrophies(const QString &targetUserId,
+                                                 const QString &accessToken,
+                                                 bool isFriend,
+                                                 std::function<bool()> isAlive,
+                                                 std::function<void(const AccountGamesTrophiesResult &)> onDone)
 {
-	if (accessToken.isEmpty()) {
-		emit playHistoryError(accountId, QStringLiteral("缺少游玩历史访问凭证"), true);
-		return;
-	}
-
-	const quint64 gen = ++history_gen_;
+	const QString userSegment = (targetUserId.isEmpty() || targetUserId == QLatin1String("me"))
+	                                ? QStringLiteral("me")
+	                                : QString::fromUtf8(QUrl::toPercentEncoding(targetUserId));
 
 	struct State {
-		quint64 gen = 0;
-		QString accountId;
+		QString targetUserId;
+		QString userSegment;
 		QString accessToken;
+		bool isFriend = false;
+		std::function<bool()> isAlive;
+		std::function<void(const AccountGamesTrophiesResult &)> onDone;
+
 		int primaryDone = 0;
+		int pendingTitleMappings = 0;
+		bool finalized = false;
+
 		bool unauthorized = false;
+		bool trophiesPrivate = false;
 		QString fatalError;
 
 		QVariantMap trophySummary;
 		QJsonArray gamelistTitles;
 		QHash<QString, QVariantMap> trophyByNpCommId;
+		QHash<QString, QVariantMap> trophyByPlatAndName;
 		QHash<QString, QVariantMap> trophyByNormName;
-		QHash<QString, QVariantMap> trophyByTitleId;
-		int pendingTitleMappings = 0;
-		bool finalized = false;
+		QHash<QString, QList<QVariantMap>> trophyByTitleId;
 	};
 
 	auto st = QSharedPointer<State>::create();
-	st->gen = gen;
-	st->accountId = accountId;
+	st->targetUserId = targetUserId;
+	st->userSegment = userSegment;
 	st->accessToken = accessToken;
+	st->isFriend = isFriend;
+	st->isAlive = std::move(isAlive);
+	st->onDone = std::move(onDone);
 
-	auto finish = [this, st]() {
-		if (st->finalized || st->gen != history_gen_)
+	auto pickTrophyForPlatform = [](const QList<QVariantMap> &candidates, const QString &expectedPlat) -> QVariantMap {
+		if (candidates.isEmpty())
+			return {};
+		if (!expectedPlat.isEmpty()) {
+			for (const QVariantMap &cand : candidates) {
+				const QString cPlat = platformBadgeLabel(cand.value("trophyTitlePlatform").toString());
+				if (cPlat == expectedPlat)
+					return cand;
+			}
+		}
+		return candidates.first();
+	};
+
+	auto finish = [st, pickTrophyForPlatform]() {
+		if (st->finalized || (st->isAlive && !st->isAlive()))
 			return;
 		st->finalized = true;
 
-		if (st->unauthorized) {
-			emit playHistoryError(st->accountId, QStringLiteral("游玩历史凭证已过期或权限不足"), true);
-			return;
-		}
-		if (st->gamelistTitles.isEmpty() && st->trophyByNpCommId.isEmpty() && !st->fatalError.isEmpty()) {
-			emit playHistoryError(st->accountId, st->fatalError, false);
+		AccountGamesTrophiesResult res;
+		res.unauthorized = st->unauthorized;
+		res.trophiesPrivate = st->trophiesPrivate;
+		res.fatalError = st->fatalError;
+		res.trophySummary = st->trophySummary;
+
+		if (res.unauthorized || (st->gamelistTitles.isEmpty() && st->trophyByNpCommId.isEmpty() && !res.fatalError.isEmpty())) {
+			if (st->onDone)
+				st->onDone(res);
 			return;
 		}
 
-		QVariantList games;
 		QSet<QString> seenCommIds;
 
 		for (const QJsonValue &val : std::as_const(st->gamelistTitles)) {
@@ -690,6 +717,7 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 			if (imageUrl.isEmpty())
 				imageUrl = t.value("imageUrl").toString();
 
+			const QString itemPlat = platformBadgeLabel(cat);
 			qint64 playSecs = 0;
 			const QString playDurationText = formatPlayDurationIso(t.value("playDuration").toString(), &playSecs);
 			const QString lastPlayedRaw = t.value("lastPlayedDateTime").toString();
@@ -697,18 +725,26 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 
 			QVariantMap trophyMatch;
 			if (!titleId.isEmpty() && st->trophyByTitleId.contains(titleId)) {
-				trophyMatch = st->trophyByTitleId.value(titleId);
-			} else {
+				trophyMatch = pickTrophyForPlatform(st->trophyByTitleId.value(titleId), itemPlat);
+			}
+			if (trophyMatch.isEmpty()) {
 				const QString norm = normalizeTitleKey(name);
-				if (!norm.isEmpty() && st->trophyByNormName.contains(norm))
-					trophyMatch = st->trophyByNormName.value(norm);
+				if (!norm.isEmpty()) {
+					const QString platKey = QStringLiteral("%1|%2").arg(itemPlat, norm);
+					if (st->trophyByPlatAndName.contains(platKey))
+						trophyMatch = st->trophyByPlatAndName.value(platKey);
+					else if (st->trophyByNormName.contains(norm))
+						trophyMatch = st->trophyByNormName.value(norm);
+				}
 			}
 
 			QVariantMap item;
+			if (st->isFriend)
+				item["targetUserId"] = st->targetUserId;
 			item["titleId"] = titleId;
 			item["name"] = !name.isEmpty() ? name : trophyMatch.value("trophyTitleName").toString();
 			item["imageUrl"] = !imageUrl.isEmpty() ? imageUrl : trophyMatch.value("trophyTitleIconUrl").toString();
-			item["platform"] = platformBadgeLabel(!cat.isEmpty() ? cat : trophyMatch.value("trophyTitlePlatform").toString());
+			item["platform"] = !itemPlat.isEmpty() ? itemPlat : platformBadgeLabel(trophyMatch.value("trophyTitlePlatform").toString());
 			item["playDurationText"] = !playDurationText.isEmpty() ? playDurationText : QStringLiteral("暂无时长");
 			item["playDurationSeconds"] = playSecs;
 			item["playCount"] = t.value("playCount").toInt();
@@ -727,10 +763,10 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 
 			if (!item["npCommunicationId"].toString().isEmpty())
 				seenCommIds.insert(item["npCommunicationId"].toString());
-			games.append(item);
+			res.games.append(item);
 		}
 
-		// Append recent trophy-only titles (e.g. legacy platforms or outside top 60 gamelist)
+		// Append remaining trophy-only titles (sorted by latest trophy update, no artificial 20-item cut)
 		QList<QVariantMap> extraTrophies;
 		for (auto it = st->trophyByNpCommId.constBegin(); it != st->trophyByNpCommId.constEnd(); ++it) {
 			if (!seenCommIds.contains(it.key()))
@@ -739,10 +775,10 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 		std::sort(extraTrophies.begin(), extraTrophies.end(), [](const QVariantMap &a, const QVariantMap &b) {
 			return a.value("lastUpdatedDateTime").toString() > b.value("lastUpdatedDateTime").toString();
 		});
-		const int extraLimit = qMin(20, extraTrophies.size());
-		for (int i = 0; i < extraLimit; ++i) {
-			const QVariantMap &tm = extraTrophies.at(i);
+		for (const QVariantMap &tm : std::as_const(extraTrophies)) {
 			QVariantMap item;
+			if (st->isFriend)
+				item["targetUserId"] = st->targetUserId;
 			item["titleId"] = QString();
 			item["name"] = tm.value("trophyTitleName").toString();
 			item["imageUrl"] = tm.value("trophyTitleIconUrl").toString();
@@ -762,14 +798,15 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 			item["earnedBronze"] = tm.value("earnedBronze").toInt();
 			item["earnedTotal"] = tm.value("earnedTotal").toInt();
 			item["definedTotal"] = tm.value("definedTotal").toInt();
-			games.append(item);
+			res.games.append(item);
 		}
 
-		emit playHistoryReady(st->accountId, st->trophySummary, games);
+		if (st->onDone)
+			st->onDone(res);
 	};
 
-	auto maybeNextOrFinish = [this, st, finish]() {
-		if (st->gen != history_gen_)
+	auto maybeNextOrFinish = [st, finish]() {
+		if (st->isAlive && !st->isAlive())
 			return;
 		if (st->primaryDone < 3)
 			return;
@@ -778,13 +815,15 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 	};
 
 	// 1. Trophy Summary
-	sendGetJson(QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/me/trophySummary"),
+	sendGetJson(QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/%1/trophySummary").arg(st->userSegment),
 	            accessToken,
-	            [this, st, maybeNextOrFinish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
-		if (st->gen != history_gen_) return;
-		if (status == 401 || status == 403)
+	            [st, maybeNextOrFinish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+		if (st->isAlive && !st->isAlive()) return;
+		if (status == 401 || (status == 403 && !st->isFriend)) {
 			st->unauthorized = true;
-		else if (ok && doc.isObject()) {
+		} else if (status == 403 && st->isFriend) {
+			st->trophiesPrivate = true;
+		} else if (ok && doc.isObject()) {
 			const QJsonObject obj = doc.object();
 			QVariantMap sum;
 			sum["trophyLevel"] = obj.value("trophyLevel").toInt();
@@ -805,85 +844,155 @@ void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, con
 		maybeNextOrFinish();
 	});
 
-	// 2. Trophy Titles list
-	sendGetJson(QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/me/trophyTitles?limit=120"),
-	            accessToken,
-	            [this, st, maybeNextOrFinish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
-		if (st->gen != history_gen_) return;
-		if (status == 401 || status == 403)
-			st->unauthorized = true;
-		else if (ok && doc.isObject()) {
-			const QJsonArray arr = doc.object().value("trophyTitles").toArray();
-			for (const QJsonValue &v : arr) {
-				if (!v.isObject())
-					continue;
-				const QVariantMap rec = makeTrophyTitleRecord(v.toObject());
-				const QString commId = rec.value("npCommunicationId").toString();
-				if (!commId.isEmpty())
-					st->trophyByNpCommId.insert(commId, rec);
-				const QString norm = normalizeTitleKey(rec.value("trophyTitleName").toString());
-				if (!norm.isEmpty() && !st->trophyByNormName.contains(norm))
-					st->trophyByNormName.insert(norm, rec);
-			}
-		} else if (!err.isEmpty() && st->fatalError.isEmpty()) {
-			st->fatalError = err;
-		}
-		st->primaryDone++;
-		maybeNextOrFinish();
-	});
-
-	// 3. Played Games (with exact playtime) + batched titleId -> npCommunicationId lookup
-	sendGetJson(QStringLiteral("https://m.np.playstation.com/api/gamelist/v2/users/me/titles?limit=60&offset=0"),
-	            accessToken,
-	            [this, st, maybeNextOrFinish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
-		if (st->gen != history_gen_) return;
-		if (status == 401 || status == 403) {
-			st->unauthorized = true;
-		} else if (ok && doc.isObject()) {
-			st->gamelistTitles = doc.object().value("titles").toArray();
-
-			QStringList gameTitleIds;
-			for (const QJsonValue &v : std::as_const(st->gamelistTitles)) {
-				if (!v.isObject()) continue;
-				const QJsonObject t = v.toObject();
-				if (t.value("category").toString().contains("media", Qt::CaseInsensitive))
-					continue;
-				const QString tid = t.value("titleId").toString();
-				if (!tid.isEmpty() && !gameTitleIds.contains(tid)) {
-					gameTitleIds.append(tid);
-					if (gameTitleIds.size() >= 30)
-						break;
+	// 2. Paginated Trophy Titles list (matching koishi-app2 fetchAllUserTitles)
+	auto fetchTrophyPage = std::make_shared<std::function<void(int, int)>>();
+	*fetchTrophyPage = [this, st, maybeNextOrFinish, fetchTrophyPage](int offset, int pageIdx) {
+		const QString url = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/%1/trophyTitles?limit=100&offset=%2")
+		                        .arg(st->userSegment)
+		                        .arg(offset);
+		sendGetJson(url, st->accessToken, [st, maybeNextOrFinish, fetchTrophyPage, offset, pageIdx](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+			if (st->isAlive && !st->isAlive()) return;
+			if (status == 401 || (status == 403 && !st->isFriend)) {
+				st->unauthorized = true;
+			} else if (status == 403 && st->isFriend) {
+				st->trophiesPrivate = true;
+			} else if (ok && doc.isObject()) {
+				const QJsonObject rootObj = doc.object();
+				const QJsonArray arr = rootObj.value("trophyTitles").toArray();
+				for (const QJsonValue &v : arr) {
+					if (!v.isObject())
+						continue;
+					const QVariantMap rec = makeTrophyTitleRecord(v.toObject());
+					const QString commId = rec.value("npCommunicationId").toString();
+					if (!commId.isEmpty())
+						st->trophyByNpCommId.insert(commId, rec);
+					const QString norm = normalizeTitleKey(rec.value("trophyTitleName").toString());
+					const QString plat = platformBadgeLabel(rec.value("trophyTitlePlatform").toString());
+					if (!norm.isEmpty()) {
+						if (!plat.isEmpty()) {
+							const QString pKey = QStringLiteral("%1|%2").arg(plat, norm);
+							if (!st->trophyByPlatAndName.contains(pKey))
+								st->trophyByPlatAndName.insert(pKey, rec);
+						}
+						if (!st->trophyByNormName.contains(norm))
+							st->trophyByNormName.insert(norm, rec);
+					}
 				}
+				const int totalItemCount = rootObj.value("totalItemCount").toInt(st->trophyByNpCommId.size());
+				const int nextOffset = rootObj.value("nextOffset").toInt(-1);
+				if (!arr.isEmpty() && nextOffset > offset && st->trophyByNpCommId.size() < totalItemCount && pageIdx + 1 < 10) {
+					(*fetchTrophyPage)(nextOffset, pageIdx + 1);
+					return;
+				}
+			} else if (!err.isEmpty() && st->fatalError.isEmpty()) {
+				st->fatalError = err;
 			}
+			st->primaryDone++;
+			maybeNextOrFinish();
+		});
+	};
+	(*fetchTrophyPage)(0, 0);
 
-			for (int i = 0; i < gameTitleIds.size(); i += 5) {
-				const QStringList batch = gameTitleIds.mid(i, 5);
-				const QString mapUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/me/titles/trophyTitles?npTitleIds=%1")
-				                           .arg(batch.join(','));
-				st->pendingTitleMappings++;
-				sendGetJson(mapUrl, st->accessToken, [this, st, maybeNextOrFinish](bool mapOk, int, const QJsonDocument &mapDoc, const QString &) {
-					if (st->gen != history_gen_) return;
-					if (mapOk && mapDoc.isObject()) {
-						const QJsonArray titles = mapDoc.object().value("titles").toArray();
-						for (const QJsonValue &tv : titles) {
-							if (!tv.isObject()) continue;
-							const QJsonObject to = tv.toObject();
-							const QString tid = to.value("npTitleId").toString();
-							const QJsonArray tlist = to.value("trophyTitles").toArray();
-							if (!tid.isEmpty() && !tlist.isEmpty() && tlist.first().isObject()) {
-								st->trophyByTitleId.insert(tid, makeTrophyTitleRecord(tlist.first().toObject()));
+	// 3. Paginated Played Games (gamelist/v2, matching koishi-app2 fetchAllPlayedGames) + titleId->trophy mapping
+	auto fetchGamelistPage = std::make_shared<std::function<void(int, int)>>();
+	*fetchGamelistPage = [this, st, maybeNextOrFinish, fetchGamelistPage](int offset, int pageIdx) {
+		const QString url = QStringLiteral("https://m.np.playstation.com/api/gamelist/v2/users/%1/titles?categories=ps4_game,ps5_native_game&limit=100&offset=%2")
+		                        .arg(st->userSegment)
+		                        .arg(offset);
+		sendGetJson(url, st->accessToken, [this, st, maybeNextOrFinish, fetchGamelistPage, offset, pageIdx](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+			if (st->isAlive && !st->isAlive()) return;
+			if (status == 401 || (status == 403 && !st->isFriend)) {
+				st->unauthorized = true;
+			} else if (status == 403 && st->isFriend) {
+				// Friend restricts played game list; fall back cleanly to trophyTitles
+			} else if (ok && doc.isObject()) {
+				const QJsonObject rootObj = doc.object();
+				const QJsonArray arr = rootObj.value("titles").toArray();
+				for (const QJsonValue &v : arr)
+					st->gamelistTitles.append(v);
+				const int totalItemCount = rootObj.value("totalItemCount").toInt(st->gamelistTitles.size());
+				const int nextOffset = rootObj.value("nextOffset").toInt(-1);
+				if (!arr.isEmpty() && nextOffset > offset && st->gamelistTitles.size() < totalItemCount && pageIdx + 1 < 5) {
+					(*fetchGamelistPage)(nextOffset, pageIdx + 1);
+					return;
+				}
+
+				// Batch titleId -> npCommunicationId lookup for accurate PS4 vs PS5 trophy pairing
+				QStringList gameTitleIds;
+				for (const QJsonValue &v : std::as_const(st->gamelistTitles)) {
+					if (!v.isObject()) continue;
+					const QJsonObject t = v.toObject();
+					if (t.value("category").toString().contains("media", Qt::CaseInsensitive))
+						continue;
+					const QString tid = t.value("titleId").toString();
+					if (!tid.isEmpty() && !gameTitleIds.contains(tid)) {
+						gameTitleIds.append(tid);
+						if (gameTitleIds.size() >= 100)
+							break;
+					}
+				}
+
+				for (int i = 0; i < gameTitleIds.size(); i += 5) {
+					const QStringList batch = gameTitleIds.mid(i, 5);
+					const QString mapUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/%1/titles/trophyTitles?npTitleIds=%2")
+					                           .arg(st->userSegment, batch.join(','));
+					st->pendingTitleMappings++;
+					sendGetJson(mapUrl, st->accessToken, [st, maybeNextOrFinish](bool mapOk, int, const QJsonDocument &mapDoc, const QString &) {
+						if (st->isAlive && !st->isAlive()) return;
+						if (mapOk && mapDoc.isObject()) {
+							const QJsonArray titles = mapDoc.object().value("titles").toArray();
+							for (const QJsonValue &tv : titles) {
+								if (!tv.isObject()) continue;
+								const QJsonObject to = tv.toObject();
+								const QString tid = to.value("npTitleId").toString();
+								const QJsonArray tlist = to.value("trophyTitles").toArray();
+								if (tid.isEmpty() || tlist.isEmpty())
+									continue;
+								QList<QVariantMap> recs;
+								for (const QJsonValue &ttv : tlist) {
+									if (ttv.isObject())
+										recs.append(makeTrophyTitleRecord(ttv.toObject()));
+								}
+								if (!recs.isEmpty())
+									st->trophyByTitleId.insert(tid, recs);
 							}
 						}
-					}
-					st->pendingTitleMappings--;
-					maybeNextOrFinish();
-				});
+						st->pendingTitleMappings--;
+						maybeNextOrFinish();
+					});
+				}
+			} else if (!err.isEmpty() && st->fatalError.isEmpty() && !st->isFriend) {
+				st->fatalError = err;
 			}
-		} else if (!err.isEmpty() && st->fatalError.isEmpty()) {
-			st->fatalError = err;
+			st->primaryDone++;
+			maybeNextOrFinish();
+		});
+	};
+	(*fetchGamelistPage)(0, 0);
+}
+
+void PsnApiClient::fetchUserPlayHistoryAndTrophies(const QString &accountId, const QString &accessToken)
+{
+	if (accessToken.isEmpty()) {
+		emit playHistoryError(accountId, QStringLiteral("缺少游玩历史访问凭证"), true);
+		return;
+	}
+
+	const quint64 gen = ++history_gen_;
+	fetchAccountGamesAndTrophies(QStringLiteral("me"),
+	                             accessToken,
+	                             false,
+	                             [this, gen]() { return gen == history_gen_; },
+	                             [this, accountId](const AccountGamesTrophiesResult &res) {
+		if (res.unauthorized) {
+			emit playHistoryError(accountId, QStringLiteral("游玩历史凭证已过期或权限不足"), true);
+			return;
 		}
-		st->primaryDone++;
-		maybeNextOrFinish();
+		if (res.games.isEmpty() && res.trophySummary.isEmpty() && !res.fatalError.isEmpty()) {
+			emit playHistoryError(accountId, res.fatalError, false);
+			return;
+		}
+		emit playHistoryReady(accountId, res.trophySummary, res.games);
 	});
 }
 
@@ -891,7 +1000,8 @@ void PsnApiClient::fetchTitleTrophies(const QString &accountId,
                                       const QString &accessToken,
                                       const QString &npCommunicationId,
                                       const QString &npServiceName,
-                                      const QString &titleId)
+                                      const QString &titleId,
+                                      const QString &targetUserId)
 {
 	if (accessToken.isEmpty()) {
 		emit titleTrophiesError(accountId, QStringLiteral("缺少游玩历史访问凭证"), true);
@@ -899,14 +1009,21 @@ void PsnApiClient::fetchTitleTrophies(const QString &accountId,
 	}
 
 	const quint64 gen = ++detail_gen_;
+	const QString userSegment = targetUserId.isEmpty()
+	                                ? QStringLiteral("me")
+	                                : QString::fromUtf8(QUrl::toPercentEncoding(targetUserId));
 
 	if (npCommunicationId.isEmpty() && !titleId.isEmpty()) {
-		const QString mapUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/me/titles/trophyTitles?npTitleIds=%1")
-		                           .arg(QString::fromUtf8(QUrl::toPercentEncoding(titleId)));
-		sendGetJson(mapUrl, accessToken, [this, gen, accountId, accessToken, npServiceName](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+		const QString mapUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/%1/titles/trophyTitles?npTitleIds=%2")
+		                           .arg(userSegment, QString::fromUtf8(QUrl::toPercentEncoding(titleId)));
+		sendGetJson(mapUrl, accessToken, [this, gen, accountId, accessToken, npServiceName, targetUserId](bool ok, int status, const QJsonDocument &doc, const QString &err) {
 			if (gen != detail_gen_) return;
-			if (status == 401 || status == 403) {
+			if (status == 401 || (status == 403 && targetUserId.isEmpty())) {
 				emit titleTrophiesError(accountId, QStringLiteral("凭证已过期，请重新刷新授权"), true);
+				return;
+			}
+			if (status == 403 && !targetUserId.isEmpty()) {
+				emit titleTrophiesError(accountId, QStringLiteral("该好友已设置奖杯隐私限制，无法查看明细"), false);
 				return;
 			}
 			if (ok && doc.isObject()) {
@@ -918,7 +1035,7 @@ void PsnApiClient::fetchTitleTrophies(const QString &accountId,
 						const QString resolvedCommId = firstTt.value("npCommunicationId").toString();
 						const QString resolvedSvc = firstTt.value("npServiceName").toString();
 						if (!resolvedCommId.isEmpty()) {
-							fetchTitleTrophies(accountId, accessToken, resolvedCommId, !resolvedSvc.isEmpty() ? resolvedSvc : npServiceName, QString());
+							fetchTitleTrophies(accountId, accessToken, resolvedCommId, !resolvedSvc.isEmpty() ? resolvedSvc : npServiceName, QString(), targetUserId);
 							return;
 						}
 					}
@@ -1051,8 +1168,8 @@ void PsnApiClient::fetchTitleTrophies(const QString &accountId,
 	                              .arg(npCommunicationId, svcQuery);
 	const QString defsUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/npCommunicationIds/%1/trophyGroups/all/trophies%2")
 	                            .arg(npCommunicationId, svcQuery);
-	const QString earnedUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/me/npCommunicationIds/%1/trophyGroups/all/trophies%2")
-	                              .arg(npCommunicationId, svcQuery);
+	const QString earnedUrl = QStringLiteral("https://m.np.playstation.com/api/trophy/v1/users/%1/npCommunicationIds/%2/trophyGroups/all/trophies%3")
+	                              .arg(userSegment, npCommunicationId, svcQuery);
 
 	sendGetJson(groupsUrl, accessToken, [dst, finish](bool ok, int status, const QJsonDocument &doc, const QString &) {
 		if (status == 401 || status == 403) dst->unauthorized = true;
@@ -1072,8 +1189,11 @@ void PsnApiClient::fetchTitleTrophies(const QString &accountId,
 		finish();
 	});
 
-	sendGetJson(earnedUrl, accessToken, [dst, finish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
-		if (status == 401 || status == 403) dst->unauthorized = true;
+	sendGetJson(earnedUrl, accessToken, [dst, finish, targetUserId](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+		if (status == 401 || (status == 403 && targetUserId.isEmpty()))
+			dst->unauthorized = true;
+		else if (status == 403 && !targetUserId.isEmpty())
+			dst->error = QStringLiteral("该好友已设置奖杯隐私限制，无法查看明细");
 		if (ok && doc.isObject())
 			dst->earned = doc.object().value("trophies").toArray();
 		else if (!err.isEmpty() && dst->error.isEmpty())
@@ -1492,6 +1612,179 @@ void PsnApiClient::fetchFriendsAndPresences(const QString &accountId, const QStr
 				finalize();
 			});
 		}
+	});
+}
+
+void PsnApiClient::invalidateFriendProfileRequests()
+{
+	++friend_profile_gen_;
+}
+
+void PsnApiClient::fetchFriendProfileAndTrophies(const QString &accountId,
+                                                 const QString &accessToken,
+                                                 const QString &friendAccountId)
+{
+	if (accessToken.isEmpty()) {
+		emit friendProfileError(accountId, friendAccountId, QStringLiteral("缺少游玩历史/好友访问凭证"), true);
+		return;
+	}
+	if (friendAccountId.isEmpty()) {
+		emit friendProfileError(accountId, friendAccountId, QStringLiteral("缺少好友账号 ID"), false);
+		return;
+	}
+
+	const quint64 gen = ++friend_profile_gen_;
+	const QString encodedFriend = QString::fromUtf8(QUrl::toPercentEncoding(friendAccountId));
+
+	struct State {
+		quint64 gen = 0;
+		QString accountId;
+		QString friendAccountId;
+		int done = 0;
+		bool unauthorized = false;
+		bool trophiesPrivate = false;
+		QString error;
+		bool finalized = false;
+
+		QJsonObject profileObj;
+		QJsonObject presenceObj;
+		QVariantMap trophySummary;
+		QVariantList games;
+	};
+
+	auto st = QSharedPointer<State>::create();
+	st->gen = gen;
+	st->accountId = accountId;
+	st->friendAccountId = friendAccountId;
+
+	auto finish = [this, st]() {
+		if (st->finalized || st->gen != friend_profile_gen_)
+			return;
+		if (st->done < 3)
+			return;
+		st->finalized = true;
+
+		if (st->unauthorized) {
+			emit friendProfileError(st->accountId, st->friendAccountId, QStringLiteral("凭证已过期，请重新刷新授权"), true);
+			return;
+		}
+		if (st->profileObj.isEmpty() && st->presenceObj.isEmpty() && st->trophySummary.isEmpty()
+		        && st->games.isEmpty() && !st->error.isEmpty()) {
+			emit friendProfileError(st->accountId, st->friendAccountId, st->error, false);
+			return;
+		}
+
+		QVariantMap profile;
+		profile["accountId"] = st->friendAccountId;
+		const QString onlineId = st->profileObj.value("onlineId").toString();
+		if (!onlineId.isEmpty())
+			profile["onlineId"] = onlineId;
+		const QString avatarUrl = extractBestAvatar(st->profileObj);
+		if (!avatarUrl.isEmpty())
+			profile["avatarUrl"] = avatarUrl;
+		profile["aboutMe"] = st->profileObj.value("aboutMe").toString().trimmed();
+		profile["isPlus"] = st->profileObj.value("isPlus").toBool(false);
+		profile["isOfficiallyVerified"] = st->profileObj.value("isOfficiallyVerified").toBool(false);
+
+		const QJsonObject pd = st->profileObj.value("personalDetail").toObject();
+		const QString firstName = pd.value("firstName").toString().trimmed();
+		const QString middleName = pd.value("middleName").toString().trimmed();
+		const QString lastName = pd.value("lastName").toString().trimmed();
+		QStringList nameParts;
+		if (!firstName.isEmpty()) nameParts.append(firstName);
+		if (!middleName.isEmpty()) nameParts.append(middleName);
+		if (!lastName.isEmpty()) nameParts.append(lastName);
+		profile["realName"] = nameParts.join(' ');
+
+		QStringList langs;
+		const QJsonArray langArr = st->profileObj.value("languages").toArray();
+		for (const QJsonValue &lv : langArr) {
+			const QString ls = lv.toString().trimmed();
+			if (!ls.isEmpty())
+				langs.append(ls);
+		}
+		profile["languagesText"] = langs.join(QStringLiteral(", "));
+
+		const QString avail = st->presenceObj.value("availability").toString();
+		const QJsonObject ppi = st->presenceObj.value("primaryPlatformInfo").toObject();
+		QString onlineStatus = ppi.value("onlineStatus").toString().toLower();
+		if (onlineStatus.isEmpty() && !avail.isEmpty())
+			onlineStatus = (avail == QStringLiteral("availableToPlay")) ? QStringLiteral("online") : QStringLiteral("offline");
+		const bool isOnline = (onlineStatus == QStringLiteral("online") || avail == QStringLiteral("availableToPlay"));
+		profile["isOnline"] = isOnline;
+		profile["onlineStatus"] = onlineStatus;
+
+		const QString platformRaw = ppi.value("platform").toString();
+		const QString lastOnlineRaw = ppi.value("lastOnlineDate").toString();
+		profile["lastOnlineRaw"] = lastOnlineRaw;
+		profile["lastOnlineText"] = formatIsoDateTimeLocal(lastOnlineRaw);
+
+		QString playingGame;
+		QString gameTitleId;
+		QString gameIconUrl;
+		QString gameStatus;
+		QString gameFormat;
+		const QJsonArray titles = st->presenceObj.value("gameTitleInfoList").toArray();
+		if (!titles.isEmpty() && titles.first().isObject()) {
+			const QJsonObject g = titles.first().toObject();
+			playingGame = g.value("titleName").toString();
+			gameTitleId = g.value("npTitleId").toString();
+			gameStatus = g.value("gameStatus").toString();
+			gameFormat = g.value("format").toString();
+			gameIconUrl = g.value("npTitleIconUrl").toString();
+			if (gameIconUrl.isEmpty())
+				gameIconUrl = g.value("conceptIconUrl").toString();
+			if (gameIconUrl.isEmpty())
+				gameIconUrl = g.value("titleIconUrl").toString();
+		}
+		profile["platform"] = platformBadgeLabel(!gameFormat.isEmpty() ? gameFormat : platformRaw);
+		profile["playingGame"] = playingGame;
+		profile["gameTitleId"] = gameTitleId;
+		profile["gameIconUrl"] = gameIconUrl;
+		profile["gameStatus"] = gameStatus;
+
+		emit friendProfileReady(st->accountId, st->friendAccountId, profile, st->trophySummary, st->games, st->trophiesPrivate);
+	};
+
+	const QString profUrl = QStringLiteral("https://m.np.playstation.com/api/userProfile/v1/internal/users/%1/profiles").arg(encodedFriend);
+	const QString presUrl = QStringLiteral("https://m.np.playstation.com/api/userProfile/v1/internal/users/%1/basicPresences?type=primary").arg(encodedFriend);
+
+	sendGetJson(profUrl, accessToken, [this, st, finish](bool ok, int status, const QJsonDocument &doc, const QString &err) {
+		if (st->gen != friend_profile_gen_) return;
+		if (status == 401)
+			st->unauthorized = true;
+		else if (ok && doc.isObject())
+			st->profileObj = doc.object();
+		else if (!err.isEmpty() && st->error.isEmpty())
+			st->error = err;
+		st->done++;
+		finish();
+	});
+
+	sendGetJson(presUrl, accessToken, [this, st, finish](bool ok, int status, const QJsonDocument &doc, const QString &) {
+		if (st->gen != friend_profile_gen_) return;
+		if (status == 401)
+			st->unauthorized = true;
+		else if (ok && doc.isObject())
+			st->presenceObj = doc.object();
+		st->done++;
+		finish();
+	});
+
+	fetchAccountGamesAndTrophies(friendAccountId,
+	                             accessToken,
+	                             true,
+	                             [this, gen]() { return gen == friend_profile_gen_; },
+	                             [st, finish](const AccountGamesTrophiesResult &res) {
+		if (res.unauthorized)
+			st->unauthorized = true;
+		st->trophiesPrivate = res.trophiesPrivate;
+		st->trophySummary = res.trophySummary;
+		st->games = res.games;
+		if (!res.fatalError.isEmpty() && st->error.isEmpty())
+			st->error = res.fatalError;
+		st->done++;
+		finish();
 	});
 }
 

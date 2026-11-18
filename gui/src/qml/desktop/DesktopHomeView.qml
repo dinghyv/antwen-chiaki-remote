@@ -707,12 +707,11 @@ Item {
                                 anchors.margins: 1
                                 imageUrl: homeView.activeAccount ? (homeView.activeAccount.avatar_url || "") : ""
                                 fillMode: Image.PreserveAspectCrop
-                                visible: status === Image.Ready
                             }
 
                             Text {
                                 anchors.centerIn: parent
-                                visible: bottomAvatarImg.status !== Image.Ready
+                                visible: bottomAvatarImg.status !== Image.Ready && !bottomAvatarImg.loadingActive
                                 text: homeView.activeAccount && homeView.activeAccount.online_id
                                       ? homeView.activeAccount.online_id.charAt(0).toUpperCase()
                                       : "P"
@@ -919,11 +918,22 @@ Item {
                             color: "#ffffff"
                         }
 
-                        Text {
+                        RowLayout {
                             visible: Chiaki.updatingPsnHosts && homeView.activeNavTab === 0
-                            text: "正在同步主机..."
-                            font.pixelSize: 12
-                            color: "#60a5fa"
+                            spacing: 8
+
+                            DesktopLoadingDots {
+                                width: 68
+                                dotCount: 4
+                                dotSize: 4
+                                running: visible
+                            }
+
+                            Text {
+                                text: "正在同步主机..."
+                                font.pixelSize: 12
+                                color: "#60a5fa"
+                            }
                         }
 
                         Item { Layout.fillWidth: true }
@@ -986,12 +996,50 @@ Item {
 
                         Item { implicitHeight: 2 }
 
+                        // Scanning / Syncing Console Loading State (Tab 0 only)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 24
+                            Layout.rightMargin: 24
+                            visible: homeView.activeNavTab === 0
+                                     && Chiaki.hosts.filter(h => h.display).length === 0
+                                     && Chiaki.updatingPsnHosts
+                            implicitHeight: 160
+                            radius: 14
+                            color: "#800a1632"
+                            border.color: "#2b4678"
+                            border.width: 1
+
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                spacing: 12
+
+                                DesktopLoadingDots {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    width: 240
+                                    dotCount: 5
+                                    dotSize: 7
+                                    running: visible
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignCenter
+                                    text: "正在扫描局域网并同步 PlayStation 主机..."
+                                    font.bold: true
+                                    font.pixelSize: 14
+                                    color: "#e2e8f0"
+                                }
+                            }
+                        }
+
                         // Empty Console State (Tab 0 only)
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: 24
                             Layout.rightMargin: 24
-                            visible: homeView.activeNavTab === 0 && Chiaki.hosts.filter(h => h.display).length === 0
+                            visible: homeView.activeNavTab === 0
+                                     && Chiaki.hosts.filter(h => h.display).length === 0
+                                     && !Chiaki.updatingPsnHosts
                             implicitHeight: 180
                             radius: 14
                             color: "#800a1632"
@@ -1384,11 +1432,22 @@ Item {
 
                                 Item { Layout.fillWidth: true }
 
-                                Text {
+                                RowLayout {
                                     visible: Chiaki.psnHistoryLoading
-                                    text: "正在同步游玩记录..."
-                                    font.pixelSize: 12
-                                    color: "#60a5fa"
+                                    spacing: 8
+
+                                    DesktopLoadingDots {
+                                        width: 68
+                                        dotCount: 4
+                                        dotSize: 4
+                                        running: visible
+                                    }
+
+                                    Text {
+                                        text: "正在同步游玩记录..."
+                                        font.pixelSize: 12
+                                        color: "#60a5fa"
+                                    }
                                 }
 
                                 DesktopButton {
@@ -1541,6 +1600,46 @@ Item {
                                 }
                             }
 
+                            // History Loading Card (prevents blank content while fetching play history)
+                            Rectangle {
+                                Layout.fillWidth: true
+                                visible: !Chiaki.psnHistoryNeedsAuth && Chiaki.psnHistoryLoading
+                                         && (homeView.activeNavTab === 0 ? homeView.recentPlayedGames.length : homeView.filteredHistoryGames.length) === 0
+                                implicitHeight: 152
+                                radius: 12
+                                color: "#800a1632"
+                                border.color: "#2b4678"
+                                border.width: 1
+
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 12
+
+                                    DesktopLoadingDots {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        width: 240
+                                        dotCount: 5
+                                        dotSize: 7
+                                        running: visible
+                                    }
+
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: "正在加载游玩历史与奖杯成就..."
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                        color: "#e2e8f0"
+                                    }
+
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: "正在从 PSN 拉取最近游玩记录与成就进度，请稍候"
+                                        font.pixelSize: 11
+                                        color: "#94a3b8"
+                                    }
+                                }
+                            }
+
                             // Non-auth error banner
                             Rectangle {
                                 Layout.fillWidth: true
@@ -1681,7 +1780,6 @@ Item {
                                                         anchors.margins: 1
                                                         imageUrl: modelData.imageUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
-                                                        visible: status === Image.Ready
                                                     }
                                                 }
 
@@ -1878,11 +1976,22 @@ Item {
                                 }
                             }
 
-                            Text {
+                            RowLayout {
                                 visible: Chiaki.psnFriendsLoading
-                                text: "正在同步好友动态..."
-                                font.pixelSize: 12
-                                color: "#60a5fa"
+                                spacing: 8
+
+                                DesktopLoadingDots {
+                                    width: 68
+                                    dotCount: 4
+                                    dotSize: 4
+                                    running: visible
+                                }
+
+                                Text {
+                                    text: "正在同步好友动态..."
+                                    font.pixelSize: 12
+                                    color: "#60a5fa"
+                                }
                             }
 
                             DesktopButton {
@@ -1970,6 +2079,14 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: 10
                                 spacing: 10
+
+                                DesktopLoadingDots {
+                                    visible: Chiaki.psnJoinInProgress
+                                    width: 64
+                                    dotCount: 4
+                                    dotSize: 4
+                                    running: visible
+                                }
 
                                 Text {
                                     Layout.fillWidth: true
@@ -2083,6 +2200,48 @@ Item {
                             }
                         }
 
+                        // Friends Loading Card (prevents blank page while fetching friends)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 24
+                            Layout.rightMargin: 24
+                            visible: !Chiaki.psnFriendsNeedsAuth && Chiaki.psnFriendsLoading
+                                     && Chiaki.psnFriends.length === 0
+                            implicitHeight: 164
+                            radius: 12
+                            color: "#800a1632"
+                            border.color: "#2b4678"
+                            border.width: 1
+
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                spacing: 12
+
+                                DesktopLoadingDots {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    width: 240
+                                    dotCount: 5
+                                    dotSize: 7
+                                    running: visible
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: "正在加载好友在线状态与实时动态..."
+                                    font.bold: true
+                                    font.pixelSize: 13
+                                    color: "#e2e8f0"
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: "正在从 PSN 同步全部好友信息与游玩状态，请稍候"
+                                    font.pixelSize: 11
+                                    color: "#94a3b8"
+                                }
+                            }
+                        }
+
                         // Error Banner
                         Rectangle {
                             Layout.fillWidth: true
@@ -2167,19 +2326,17 @@ Item {
                                     Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                                     Keys.onReturnPressed: (event) => {
-                                        if (friendCard.canJoin && !Chiaki.psnJoinInProgress) {
-                                            Chiaki.joinFriendGame(friendCard.modelData, false);
-                                            event.accepted = true;
-                                        }
+                                        Chiaki.openFriendProfile(friendCard.modelData);
+                                        root.showFriendProfileDialog();
+                                        event.accepted = true;
                                     }
                                     Keys.onSpacePressed: (event) => {
-                                        if (friendCard.canJoin && !Chiaki.psnJoinInProgress) {
-                                            Chiaki.joinFriendGame(friendCard.modelData, false);
-                                            event.accepted = true;
-                                        }
+                                        Chiaki.openFriendProfile(friendCard.modelData);
+                                        root.showFriendProfileDialog();
+                                        event.accepted = true;
                                     }
 
-                                    HoverHandler { id: friendHover }
+                                    HoverHandler { id: friendHover; cursorShape: Qt.PointingHandCursor }
 
                                     Rectangle {
                                         anchors.fill: parent
@@ -2192,6 +2349,14 @@ Item {
                                                             : (friendCard.isOnline ? "#1f4f5c" : "#1a2f52")))
                                         Behavior on color { ColorAnimation { duration: 150 } }
                                         Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: {
+                                                Chiaki.openFriendProfile(friendCard.modelData);
+                                                root.showFriendProfileDialog();
+                                            }
+                                        }
 
                                         RowLayout {
                                             anchors.fill: parent
@@ -2217,12 +2382,11 @@ Item {
                                                         anchors.fill: parent
                                                         imageUrl: friendCard.modelData.avatarUrl || ""
                                                         fillMode: Image.PreserveAspectCrop
-                                                        visible: status === Image.Ready
                                                     }
 
                                                     Text {
                                                         anchors.centerIn: parent
-                                                        visible: friendAvatarImg.status !== Image.Ready
+                                                        visible: friendAvatarImg.status !== Image.Ready && !friendAvatarImg.loadingActive
                                                         text: (friendCard.modelData.onlineId || "?").substring(0, 1).toUpperCase()
                                                         font.bold: true
                                                         font.pixelSize: 18
@@ -2334,13 +2498,12 @@ Item {
                                                             anchors.fill: parent
                                                             imageUrl: friendCard.modelData.gameIconUrl || ""
                                                             fillMode: Image.PreserveAspectCrop
-                                                            visible: status === Image.Ready
                                                         }
 
                                                         // Stylized gradient monogram fallback when game artwork is unavailable
                                                         Rectangle {
                                                             anchors.fill: parent
-                                                            visible: friendGameIconImg.status !== Image.Ready
+                                                            visible: friendGameIconImg.status !== Image.Ready && !friendGameIconImg.loadingActive
                                                             gradient: Gradient {
                                                                 GradientStop { position: 0.0; color: "#1d4ed8" }
                                                                 GradientStop { position: 1.0; color: "#0b1c3d" }
@@ -2536,12 +2699,11 @@ Item {
                                             anchors.margins: 1
                                             imageUrl: modelData.avatar_url || ""
                                             fillMode: Image.PreserveAspectCrop
-                                            visible: status === Image.Ready
                                         }
 
                                         Text {
                                             anchors.centerIn: parent
-                                            visible: tab2AvImg.status !== Image.Ready
+                                            visible: tab2AvImg.status !== Image.Ready && !tab2AvImg.loadingActive
                                             text: (modelData.online_id && modelData.online_id.length > 0)
                                                   ? modelData.online_id.charAt(0).toUpperCase()
                                                   : "P"
@@ -2731,12 +2893,11 @@ Item {
                                 anchors.margins: 1
                                 imageUrl: modelData.avatar_url || ""
                                 fillMode: Image.PreserveAspectCrop
-                                visible: status === Image.Ready
                             }
 
                             Text {
                                 anchors.centerIn: parent
-                                visible: popAv.status !== Image.Ready
+                                visible: popAv.status !== Image.Ready && !popAv.loadingActive
                                 text: (modelData.online_id && modelData.online_id.length > 0)
                                       ? modelData.online_id.charAt(0).toUpperCase()
                                       : "P"

@@ -27,10 +27,12 @@
     <file>desktop/DesktopComboBox.qml</file>
     <file>desktop/DesktopSpinBox.qml</file>
     <file>desktop/DesktopSwitch.qml</file>
+    <file>desktop/DesktopLoadingDots.qml</file>
     <file>desktop/DesktopRemoteImage.qml</file>
     <file>desktop/DesktopHomeView.qml</file>
     <file>desktop/DesktopSettingsDialog.qml</file>
     <file>desktop/DesktopGameTrophiesDialog.qml</file>
+    <file>desktop/DesktopFriendProfileDialog.qml</file>
     <file>desktop/DesktopStreamOverlayContent.qml</file>
     <file>desktop/DesktopDisplaySettings.qml</file>
     <file>desktop/DesktopRendererSettings.qml</file>
