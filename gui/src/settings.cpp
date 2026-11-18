@@ -12,6 +12,9 @@
 
 #include <chiaki/config.h>
 
+#include <algorithm>
+#include <cmath>
+
 #define SETTINGS_VERSION 2
 static const int PORT_GUESS_COUNT_DEFAULT = 75;
 static const int PORT_GUESS_SOCKS_DEFAULT = 250;
@@ -133,6 +136,7 @@ static void InitializePlaceboSettings(QSettings *settings)
 	settings->beginGroup("placebo_settings");
 	settings->setValue("version", "0");
 	settings->setValue("upscaler", "ewa_lanczos");
+	settings->setValue("fsr_sharpness", "0.20");
 	settings->setValue("deinterlace", "no");
 	settings->setValue("deinterlace_preset", "default");
 	settings->setValue("deinterlace_algo", "yadif");
@@ -339,9 +343,12 @@ QMap<QString, QString> Settings::GetPlaceboValues()
 	placebo_settings.beginGroup("placebo_settings");
 	QStringList keys = placebo_settings.allKeys();
 	keys.removeOne("version");
+	keys.removeOne("fsr_sharpness");
 	QMap<QString, QString> placeboMap;
 	foreach (const QString &key, keys)
 	{
+		if (key.compare(QLatin1String("fsr_sharpness"), Qt::CaseInsensitive) == 0)
+			continue;
 		placeboMap.insert(key, placebo_settings.value(key).toString());
 	}
 	placebo_settings.endGroup();
@@ -1736,6 +1743,37 @@ QString Settings::GetPlaceboDeinterlacePresetValue() const
 QString Settings::GetPlaceboDeinterlaceAlgorithmValue() const
 {
 	return placebo_settings.value("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[placebo_deinterlace_algo_default]).toString();
+}
+
+static constexpr float placebo_fsr_sharpness_default = 0.20f;
+static constexpr float placebo_fsr_sharpness_min = 0.00f;
+static constexpr float placebo_fsr_sharpness_max = 2.00f;
+
+static float normalizePlaceboFsrSharpness(const QVariant &value)
+{
+	if (!value.isValid() || value.isNull())
+		return placebo_fsr_sharpness_default;
+	const QString text = value.toString().trimmed();
+	if (text.isEmpty())
+		return placebo_fsr_sharpness_default;
+	bool ok = false;
+	const float parsed = text.toFloat(&ok);
+	if (!ok || !std::isfinite(parsed))
+		return placebo_fsr_sharpness_default;
+	return std::clamp(parsed, placebo_fsr_sharpness_min, placebo_fsr_sharpness_max);
+}
+
+float Settings::GetPlaceboFsrSharpness() const
+{
+	return normalizePlaceboFsrSharpness(placebo_settings.value("placebo_settings/fsr_sharpness"));
+}
+
+void Settings::SetPlaceboFsrSharpness(float sharpness)
+{
+	const float clamped = std::isfinite(sharpness)
+		? std::clamp(sharpness, placebo_fsr_sharpness_min, placebo_fsr_sharpness_max)
+		: placebo_fsr_sharpness_default;
+	placebo_settings.setValue("placebo_settings/fsr_sharpness", QString("%1").arg(clamped, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboAntiringingStrength() const

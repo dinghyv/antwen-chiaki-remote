@@ -10,12 +10,19 @@
 #include <QFileDialog>
 #include <QApplication>
 #include <QCoreApplication>
-#include <QProcess>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
 #include <SDL.h>
+}
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+
+namespace {
+std::atomic<bool> g_relaunch_requested{false};
 }
 
 static bool codecSupportsHwDevice(enum AVCodecID codec_id, AVHWDeviceType type)
@@ -690,13 +697,13 @@ void QmlSettings::setRendererBackend(int backend)
 bool QmlSettings::restartApplication()
 {
     settings->Sync();
-    const QString application = QCoreApplication::applicationFilePath();
-    const QStringList arguments = QCoreApplication::arguments().mid(1);
-    if (!QProcess::startDetached(application, arguments)) {
-        qWarning() << "Failed to relaunch application";
-        return false;
-    }
+    g_relaunch_requested.store(true, std::memory_order_release);
     return true;
+}
+
+bool QmlSettings::consumeRelaunchRequested()
+{
+    return g_relaunch_requested.exchange(false, std::memory_order_acq_rel);
 }
 
 QString QmlSettings::autoConnectMac() const
@@ -937,6 +944,24 @@ void QmlSettings::setPlaceboUpscaler(int upscaler)
     settings->SetPlaceboUpscaler(static_cast<PlaceboUpscaler>(upscaler));
     emit placeboUpscalerChanged();
     emit placeboChanged();
+}
+
+float QmlSettings::placeboFsrSharpness() const
+{
+    return settings->GetPlaceboFsrSharpness();
+}
+
+void QmlSettings::setPlaceboFsrSharpness(float sharpness)
+{
+    const float normalized = std::isfinite(sharpness)
+        ? std::clamp(sharpness, 0.00f, 2.00f)
+        : 0.20f;
+    const float rounded = std::round(normalized * 100.0f) / 100.0f;
+    const float current = settings->GetPlaceboFsrSharpness();
+    if (qAbs(rounded - current) < 1e-5f)
+        return;
+    settings->SetPlaceboFsrSharpness(rounded);
+    emit placeboFsrSharpnessChanged();
 }
 
 int QmlSettings::placeboPlaneUpscaler() const
@@ -1971,6 +1996,7 @@ void QmlSettings::refreshAllPlaceboKeys()
 {
     emit directFrameMappingChanged();
     emit placeboUpscalerChanged();
+    emit placeboFsrSharpnessChanged();
     emit placeboPlaneUpscalerChanged();
     emit placeboDownscalerChanged();
     emit placeboPlaneDownscalerChanged();

@@ -402,8 +402,8 @@ class Settings : public QObject
 		void SetRenderBackend(RenderBackend backend);
 		// Set while Vulkan starts up and cleared once it has shown a frame, so a launch that
 		// crashed inside the Vulkan driver or a Vulkan layer can be told apart on the next one
-		bool GetVulkanStartupPending() const { return settings.value("settings/vulkan_startup_pending", false).toBool(); }
-		void SetVulkanStartupPending(bool pending) { settings.setValue("settings/vulkan_startup_pending", pending); }
+		qint64 GetVulkanInitializationPid() const { return settings.value("settings/vulkan_initialization_pid", 0).toLongLong(); }
+		void SetVulkanInitializationPid(qint64 pid) { settings.setValue("settings/vulkan_initialization_pid", pid); }
 		void Sync();
 
 		float GetZoomFactor() const;
@@ -544,6 +544,9 @@ class Settings : public QObject
 
 		PlaceboUpscaler GetPlaceboUpscaler() const;
 		void SetPlaceboUpscaler(PlaceboUpscaler upscaler);
+
+		float GetPlaceboFsrSharpness() const;
+		void SetPlaceboFsrSharpness(float sharpness);
 
 		PlaceboUpscaler GetPlaceboPlaneUpscaler() const;
 		void SetPlaceboPlaneUpscaler(PlaceboUpscaler upscaler);

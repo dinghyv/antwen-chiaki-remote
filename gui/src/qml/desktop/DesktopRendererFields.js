@@ -1,13 +1,18 @@
 .pragma library
 
 // Settings bindings, ranges and predicates retain the original libplacebo controls.
-function groups(settings) {
+function groups(settings, mainWindow) {
     return [
         { title: "配置与文件", fields: [
             
         ] },
         { title: "缩放与重建", fields: [
             { key: "placeboUpscaler", title: "放大算法", hint: "Upscaler · 默认 (EwaLanczos)", kind: "choice", read: () => settings.placeboUpscaler, write: value => { settings.placeboUpscaler = value; }, shown: () => (true), editable: () => (true), options: [("Custom"), ("Nearest"), ("Bilinear"), ("Oversample"), ("Bicubic"), ("Gaussian"), ("Catmull Rom"), ("Lanczos"), ("EwaLanczos"), ("EwaLanczosSharp"), ("EwaLanczosSharpest"), ("FSR"), ("FSRCNNX x2 8-0-4-1"), ("FSRCNNX x2 16-0-4-1")] },
+            { key: "placeboFsrSharpness", title: "FSR 锐度", hint: () => {
+                const base = "FSR Sharpness · 默认 (0.20) · 数值越小锐化越强";
+                const status = mainWindow ? mainWindow.fsrSharpnessStatusText : "画面放大时生效";
+                return status ? (base + " · " + status) : base;
+            }, kind: "number", read: () => settings.placeboFsrSharpness, write: value => { settings.placeboFsrSharpness = value; }, shown: () => (true), editable: () => mainWindow ? mainWindow.fsrSharpnessEditable : (settings.videoPreset === 5 && settings.placeboUpscaler === 11), minimum: 0.00, maximum: 2.00, step: 0.01 },
             { key: "placeboPlaneUpscaler", title: "平面放大算法", hint: "Plane Upscaler · 默认 (Chosen Upscaler)", kind: "choice", read: () => settings.placeboPlaneUpscaler, write: value => { settings.placeboPlaneUpscaler = value; }, shown: () => (true), editable: () => (true), options: [("Chosen Upscaler"), ("Nearest"), ("Bilinear"), ("Oversample"), ("Bicubic"), ("Gaussian"), ("Catmull Rom"), ("Lanczos"), ("EwaLanczos"), ("EwaLanczosSharp"), ("EwaLanczosSharpest")] },
             { key: "placeboDownscaler", title: "缩小算法", hint: "Downscaler · 默认 (Hermite)", kind: "choice", read: () => settings.placeboDownscaler, write: value => { settings.placeboDownscaler = value; }, shown: () => (true), editable: () => (true), options: [("Custom"), ("Box"), ("Hermite"), ("Bilinear"), ("Bicubic"), ("Gaussian"), ("Catmull Rom"), ("Mitchell"), ("Lanczos")] },
             { key: "placeboPlaneDownscaler", title: "Plane Downscaler", hint: "Plane Downscaler · 默认 (Chosen Downscaler)", kind: "choice", read: () => settings.placeboPlaneDownscaler, write: value => { settings.placeboPlaneDownscaler = value; }, shown: () => (true), editable: () => (true), options: [("Chosen Downscaler"), ("Box"), ("Hermite"), ("Bilinear"), ("Bicubic"), ("Gaussian"), ("Catmull Rom"), ("Mitchell"), ("Lanczos")] },
@@ -94,6 +99,13 @@ function groups(settings) {
             { key: "placeboToneMappingToneLutSize", title: "色调 LUT 尺寸", hint: "Tone LUT Size · 默认 (256)", kind: "number", read: () => settings.placeboToneMappingToneLutSize, write: value => { settings.placeboToneMappingToneLutSize = value; }, shown: () => (true), editable: () => (true), minimum: 0, maximum: 4096, step: 1 },
             { key: "placeboToneMappingContrastRecovery", title: "对比度恢复", hint: "Contrast Recovery · 默认 (0.30)", kind: "number", read: () => settings.placeboToneMappingContrastRecovery, write: value => { settings.placeboToneMappingContrastRecovery = value; }, shown: () => (true), editable: () => (true), minimum: 0.00, maximum: 2.00, step: 0.01 },
             { key: "placeboToneMappingContrastSmoothness", title: "对比度平滑", hint: "Contrast Smoothness · 默认 (3.5)", kind: "number", read: () => settings.placeboToneMappingContrastSmoothness, write: value => { settings.placeboToneMappingContrastSmoothness = value; }, shown: () => (true), editable: () => (true), minimum: 1.0, maximum: 32.0, step: 0.1 }
+        ] },
+        { title: "帧混合", fields: [
+            { key: "placeboFrameMixer", title: "帧混合算法", hint: () => {
+                if (mainWindow.directFrameMappingActive)
+                    return "当前使用直接帧映射。请在「设置 → 解码与渲染」关闭直接帧映射并重启。";
+                return "Frame Mixer · 默认 (None) · 时间域帧混合（对所有画质预设均有效，串流中可实时切换）";
+            }, kind: "choice", read: () => settings.placeboFrameMixer, write: value => { settings.placeboFrameMixer = value; }, shown: () => (true), editable: () => (!mainWindow.directFrameMappingActive), options: [("None (关闭)"), ("Oversample"), ("Hermite"), ("Linear"), ("Cubic")] }
         ] },
     ];
 }

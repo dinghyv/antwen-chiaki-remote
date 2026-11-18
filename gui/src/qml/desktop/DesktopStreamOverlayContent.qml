@@ -146,6 +146,40 @@ Item {
                     }
                 }
 
+                // Real-time FPS pill (Stream Input / Render Output)
+                Rectangle {
+                    visible: Boolean(Chiaki.session)
+                    implicitWidth: fpsRow.implicitWidth + 16
+                    implicitHeight: 28
+                    radius: 14
+                    color: "#800f254f"
+                    border.width: 1
+                    border.color: "#2b4f8c"
+
+                    RowLayout {
+                        id: fpsRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Text {
+                            text: "输入 " + Chiaki.window.streamInputFps.toFixed(1)
+                            font.pixelSize: 12
+                            color: "#cbd5e1"
+                        }
+                        Text {
+                            text: "·"
+                            font.pixelSize: 12
+                            color: "#64748b"
+                        }
+                        Text {
+                            text: "渲染 " + Chiaki.window.renderOutputFps.toFixed(1) + " FPS"
+                            font.bold: true
+                            font.pixelSize: 12
+                            color: (!Chiaki.window.directFrameMappingActive && Chiaki.settings.placeboFrameMixer > 0) ? "#4ade80" : "#38bdf8"
+                        }
+                    }
+                }
+
                 // Packet Loss pill
                 Rectangle {
                     visible: Boolean(Chiaki.session)
@@ -454,7 +488,40 @@ Item {
                         Keys.onEscapePressed: overlayRoot.closeRequested()
                     }
 
-                    // 6. Display & Placebo Settings
+                    // 6. Quick One-Click Frame Smoothing Toggle
+                    DesktopButton {
+                        id: frameMixerQuickButton
+                        readonly property bool mixerWanted: !Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0
+                        readonly property bool needsRestart: Chiaki.window.directFrameMappingActive !== Chiaki.settings.directFrameMapping
+                        readonly property bool mixerActiveNow: !Chiaki.window.directFrameMappingActive && Chiaki.settings.placeboFrameMixer !== 0
+                        text: needsRestart ? "插帧 · 点此重启" : (mixerActiveNow ? "高刷插帧 · 开" : "高刷插帧 · 关")
+                        checkable: true
+                        checked: needsRestart ? mixerWanted : mixerActiveNow
+                        hPadding: 11
+                        implicitHeight: 38
+                        font.pixelSize: 12
+                        onClicked: {
+                            if (needsRestart) {
+                                if (Chiaki.settings.restartApplication())
+                                    Qt.quit();
+                                return;
+                            }
+                            if (!Chiaki.window.directFrameMappingActive) {
+                                // Queue mode is already active: toggle mixer live without restart.
+                                Chiaki.settings.placeboFrameMixer = (Chiaki.settings.placeboFrameMixer === 0) ? 2 : 0;
+                            } else {
+                                // Currently in direct mode: enable queue+mixer and show one-click restart button.
+                                Chiaki.settings.directFrameMapping = false;
+                                if (Chiaki.settings.placeboFrameMixer === 0)
+                                    Chiaki.settings.placeboFrameMixer = 2; // Hermite
+                            }
+                        }
+                        KeyNavigation.left: customButton
+                        KeyNavigation.right: displaySettingsButton
+                        Keys.onEscapePressed: overlayRoot.closeRequested()
+                    }
+
+                    // 7. Display & Placebo Settings
                     DesktopButton {
                         id: displaySettingsButton
                         text: "显示设置"
@@ -463,7 +530,7 @@ Item {
                         implicitHeight: 38
                         font.pixelSize: 12
                         onClicked: overlayRoot.displaySettingsRequested()
-                        KeyNavigation.left: customButton
+                        KeyNavigation.left: frameMixerQuickButton
                         KeyNavigation.right: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom ? placeboSettingsButton : displaySettingsButton
                         Keys.onEscapePressed: overlayRoot.closeRequested()
                     }

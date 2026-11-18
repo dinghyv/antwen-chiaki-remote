@@ -10,7 +10,7 @@ FocusScope {
     property int currentCategory: 0
     property Item restoreFocusItem: null
     property alias mainItem: content
-    readonly property var groups: Fields.groups(Chiaki.settings)
+    readonly property var groups: Fields.groups(Chiaki.settings, Chiaki.window)
     property bool uiConsumesVertArrows: true
     property string documentationUrl: ""
     readonly property var labels: ({
@@ -176,7 +176,9 @@ FocusScope {
                                 Layout.fillWidth: true; spacing: 7
                                 visible: modelData.shown()
                                 Text {
-                                    Layout.fillWidth: true; color: "#e2e8f0"; font.pixelSize: 13
+                                    Layout.fillWidth: true
+                                    color: row.modelData.editable() ? "#e2e8f0" : "#64748b"
+                                    font.pixelSize: 13
                                     text: page.labels[row.modelData.title] || row.modelData.title
                                     wrapMode: Text.WordWrap
                                 }
@@ -186,7 +188,10 @@ FocusScope {
                                     sourceComponent: field.kind === "choice" ? choiceEditor : (field.kind === "toggle" ? toggleEditor : numberEditor)
                                 }
                                 Text {
-                                    Layout.fillWidth: true; text: row.modelData.hint; color: "#8191a9"; font.pixelSize: 11; wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                    text: typeof row.modelData.hint === "function" ? row.modelData.hint() : row.modelData.hint
+                                    color: row.modelData.editable() ? "#8191a9" : "#94a3b8"
+                                    font.pixelSize: 11; wrapMode: Text.WordWrap
                                 }
                                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#213047" }
                             }
@@ -227,7 +232,13 @@ FocusScope {
             id: numberRow
             property var spec: parent.field
             readonly property int decimals: Math.max(0, Math.round(-Math.log10(spec.step)))
+            readonly property real fieldValue: Number(numberRow.spec.read())
+            onFieldValueChanged: {
+                if (!parameterSlider.pressed && Math.abs(parameterSlider.value - fieldValue) > 1e-6)
+                    parameterSlider.value = fieldValue;
+            }
             enabled: spec.editable(); spacing: 12
+            opacity: enabled ? 1.0 : 0.45
             Basic.Slider {
                 id: parameterSlider
                 Layout.fillWidth: true; activeFocusOnTab: true
@@ -240,12 +251,12 @@ FocusScope {
                     x: parameterSlider.leftPadding
                     y: parameterSlider.topPadding + (parameterSlider.availableHeight - height) / 2
                     width: parameterSlider.availableWidth; implicitHeight: 4; height: 4; radius: 2; color: "#30445f"
-                    Rectangle { width: parameterSlider.visualPosition * parent.width; height: 4; radius: 2; color: "#00a7ff" }
+                    Rectangle { width: parameterSlider.visualPosition * parent.width; height: 4; radius: 2; color: numberRow.enabled ? "#00a7ff" : "#475569" }
                 }
                 handle: Rectangle {
                     x: parameterSlider.leftPadding + parameterSlider.visualPosition * (parameterSlider.availableWidth - width)
                     y: parameterSlider.topPadding + (parameterSlider.availableHeight - height) / 2
-                    implicitWidth: 16; implicitHeight: 16; radius: 8; color: "#38bdf8"
+                    implicitWidth: 16; implicitHeight: 16; radius: 8; color: numberRow.enabled ? "#38bdf8" : "#64748b"
                     border.width: parameterSlider.activeFocus ? 2 : 0; border.color: "#e0f2fe"
                 }
             }

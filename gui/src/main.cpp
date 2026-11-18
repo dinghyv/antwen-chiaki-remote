@@ -19,7 +19,9 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #include <controllermanager.h>
 #include <discoverymanager.h>
 #include <qmlmainwindow.h>
+#include <qmlsettings.h>
 #include <QApplication>
+#include <QProcess>
 #include <QtTypes>
 
 #ifdef CHIAKI_ENABLE_CLI
@@ -210,7 +212,7 @@ int real_main(int argc, char *argv[])
 	{
 		Settings *active_settings = use_alt_settings ? &alt_settings : &settings;
 		active_settings->SetRenderBackend(RenderBackend::OpenGL);
-		active_settings->SetVulkanStartupPending(false);
+		active_settings->SetVulkanInitializationPid(0);
 		active_settings->Sync();
 	}
 
@@ -341,16 +343,36 @@ int real_main(int argc, char *argv[])
 	}
 }
 
+static void launchIfRelaunchRequested()
+{
+	if (!QmlSettings::consumeRelaunchRequested())
+		return;
+	const QString application = QCoreApplication::applicationFilePath();
+	const QStringList arguments = QCoreApplication::arguments().mid(1);
+	if (!QProcess::startDetached(application, arguments))
+		qWarning("Failed to relaunch application");
+}
+
 int RunMain(QGuiApplication &app, Settings *settings, bool exit_app_on_stream_exit)
 {
-	QmlMainWindow main_window(settings, exit_app_on_stream_exit);
-	main_window.show();
-	return app.exec();
+	int ret = 0;
+	{
+		QmlMainWindow main_window(settings, exit_app_on_stream_exit);
+		main_window.show();
+		ret = app.exec();
+	}
+	launchIfRelaunchRequested();
+	return ret;
 }
 
 int RunStream(QGuiApplication &app, const StreamSessionConnectInfo &connect_info)
 {
-	QmlMainWindow main_window(connect_info);
-	main_window.show();
-	return app.exec();
+	int ret = 0;
+	{
+		QmlMainWindow main_window(connect_info);
+		main_window.show();
+		ret = app.exec();
+	}
+	launchIfRelaunchRequested();
+	return ret;
 }

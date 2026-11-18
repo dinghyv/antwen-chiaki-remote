@@ -66,11 +66,19 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(VideoPreset videoPreset READ videoPreset WRITE setVideoPreset NOTIFY videoPresetChanged)
     Q_PROPERTY(bool directStream READ directStream NOTIFY directStreamChanged)
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
+    Q_PROPERTY(bool directFrameMappingActive READ directFrameMappingActive NOTIFY directFrameMappingActiveChanged)
     Q_PROPERTY(bool desktopUIMode READ isDesktopUIMode CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
+    Q_PROPERTY(double streamInputFps READ streamInputFps NOTIFY fpsMetricsChanged)
+    Q_PROPERTY(double renderOutputFps READ renderOutputFps NOTIFY fpsMetricsChanged)
+    Q_PROPERTY(bool fsrSharpnessAvailable READ fsrSharpnessAvailable NOTIFY fsrSharpnessStateChanged)
+    Q_PROPERTY(bool fsrSharpnessEditable READ fsrSharpnessEditable NOTIFY fsrSharpnessStateChanged)
+    Q_PROPERTY(QString fsrSharpnessStatusText READ fsrSharpnessStatusText NOTIFY fsrSharpnessStateChanged)
 
 public:
+    bool directFrameMappingActive() const { return bypass_frame_queue; }
+
     enum class UpdateRequestReason {
         Unknown,
         SceneChanged,
@@ -115,6 +123,8 @@ public:
     bool hasVideo() const;
     int droppedFrames() const;
     void increaseDroppedFrames();
+    double streamInputFps() const { return stream_input_fps; }
+    double renderOutputFps() const { return render_output_fps; }
 
     bool directStream() const;
     int runtimeRendererBackend() const { return static_cast<int>(render_backend); }
@@ -151,6 +161,11 @@ public:
 
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
+    static VideoPreset videoPresetFromPlaceboPreset(PlaceboPreset preset);
+
+    bool fsrSharpnessAvailable() const { return fsr_sharpness_param != nullptr; }
+    bool fsrSharpnessEditable() const { return fsr_sharpness_editable; }
+    QString fsrSharpnessStatusText() const { return fsr_sharpness_status_text; }
 
     Q_INVOKABLE void grabInput();
     Q_INVOKABLE void releaseInput();
@@ -168,6 +183,7 @@ public slots:
     void queuePlaceboReset(bool preserve_timeline);
 
     void updatePlacebo();
+    void updateFsrSharpness();
     void updateVSync();
     void updateVulkanDeferredSwap();
     void show();
@@ -188,6 +204,9 @@ signals:
     void pendingFrameAgeChanged();
     void loadingTransitionCompleteChanged();
     void statsOverlayActiveChanged();
+    void fsrSharpnessStateChanged();
+    void fpsMetricsChanged();
+    void directFrameMappingActiveChanged();
 
 private:
     friend class BufferedPlaybackPacerThread;
@@ -220,7 +239,8 @@ private:
                              bool pending_frame_waiting,
                              bool pending_overflow_waiting,
                              qint64 present_interval_us,
-                             qint64 present_submit_interval_us);
+                             qint64 present_submit_interval_us,
+                             bool baseline_video_frame);
     void finalizeDeferredPresentIfIdle();
     void processDeferredSwapTask(qint64 submit_begin_us,
                                  int queue_depth_at_submit,
@@ -228,7 +248,8 @@ private:
                                  bool pending_frame_waiting,
                                  bool pending_overflow_waiting,
                                  qint64 present_interval_us,
-                                 qint64 present_submit_interval_us);
+                                 qint64 present_submit_interval_us,
+                                 bool baseline_video_frame);
     void drainDeferredSwaps();
     void setStreamMaxFPS(unsigned int max_fps);
     void createSwapchain();
@@ -252,7 +273,6 @@ private:
     void endFrame();
     void render();
     // Clears the Vulkan startup marker once Vulkan has presented a frame; callable from any thread
-    void confirmVulkanStartup();
     void handleVulkanDeviceLost(const QString &reason);
     void handleVulkanRendererFallback(const QString &title, const QString &message, const QString &fallback_reason);
     void applyPendingFrame();
@@ -319,6 +339,7 @@ private:
     uint64_t ts_start = 0;
     double queue_pts_origin = -1.0;
     double newest_queued_frame_pts = -1.0;
+    double last_mix_target_pts = 0.0;
     bool playback_started = false;
     bool preserve_playback_timeline = false;
     bool was_maximized = false;
@@ -340,6 +361,11 @@ private:
     bool is_window_adjustable = false;
     bool is_stream_window_adjustable = false;
     QAtomicInteger<int> dropped_frames_current = 0;
+    QAtomicInteger<int> stream_input_frames_current = 0;
+    QAtomicInteger<int> render_output_frames_current = 0;
+    double stream_input_fps = 0.0;
+    double render_output_fps = 0.0;
+    qint64 fps_window_start_us = 0;
     bool going_full = false;
     VideoMode video_mode = VideoMode::Normal;
     float zoom_factor = 0;
@@ -479,14 +505,37 @@ private:
     qint64 next_buffered_update_us = 0;
     qint64 last_buffered_interval_us = 0;
     QString pending_renderer_fallback_reason;
-    QAtomicInteger<int> vulkan_startup_confirmed = 0;
     VkPhysicalDeviceProperties vk_device_props = {};
     VkPhysicalDeviceDriverProperties vk_device_driver_props = {};
     pl_options renderparams_opts = {};
+    QMutex renderparams_settings_mutex;
+    QMap<QString, QString> renderparams_settings;
+    PlaceboUpscaler renderparams_upscaler = PlaceboUpscaler::EwaLanczosSharp;
     bool renderparams_changed = false;
     const struct pl_hook *fsr_hook = nullptr;
+    const struct pl_hook_par *fsr_sharpness_param = nullptr;
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
+
+    enum class FsrRenderScaleState {
+        None = 0,
+        OriginalSize,
+        Downscaling,
+        Upscaling
+    };
+
+    void refreshFsrSharpnessState();
+    void onRenderFsrScaleStateChanged(FsrRenderScaleState state);
+
+    std::atomic<float> fsr_sharpness_target{0.20f};
+    QAtomicInteger<int> fsr_scale_state_reset_pending = 0;
+    FsrRenderScaleState render_fsr_scale_state = FsrRenderScaleState::None;
+    float last_applied_fsr_sharpness = 0.20f;
+    bool has_applied_fsr_sharpness = false;
+    FsrRenderScaleState gui_fsr_scale_state = FsrRenderScaleState::None;
+    PlaceboUpscaler gui_placebo_upscaler = PlaceboUpscaler::EwaLanczosSharp;
+    bool fsr_sharpness_editable = false;
+    QString fsr_sharpness_status_text;
 
     struct {
         PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr;

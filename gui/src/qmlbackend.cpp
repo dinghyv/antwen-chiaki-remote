@@ -325,6 +325,12 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     setConnectState(PsnConnectState::NotStarted);
     connect(settings_qml, &QmlSettings::audioVolumeChanged, this, &QmlBackend::updateAudioVolume);
     connect(settings_qml, &QmlSettings::placeboChanged, window, &QmlMainWindow::updatePlacebo);
+    connect(settings_qml, &QmlSettings::placeboFsrSharpnessChanged, window, &QmlMainWindow::updateFsrSharpness);
+    connect(settings_qml, &QmlSettings::videoPresetChanged, this, [this]() {
+        if (!this->window || !this->settings)
+            return;
+        this->window->setVideoPreset(QmlMainWindow::videoPresetFromPlaceboPreset(this->settings->GetPlaceboPreset()));
+    });
         connect(settings_qml,
             &QmlSettings::vSyncEnabledChanged,
             window,

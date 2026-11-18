@@ -757,7 +757,10 @@ Item {
                                 DesktopButton {
                                     text: "重启"
                                     hPadding: 12
-                                    onClicked: Chiaki.settings.restartApplication()
+                                    onClicked: {
+                                        if (Chiaki.settings.restartApplication())
+                                            Qt.quit();
+                                    }
                                 }
                             }
 
@@ -781,11 +784,61 @@ Item {
                             }
 
                             SettingRow {
-                                label: "直接帧映射 (Direct Frame Mapping)"
+                                label: "一键高刷插帧 / 帧平滑"
+                                hint: {
+                                    if (Chiaki.window.directFrameMappingActive !== Chiaki.settings.directFrameMapping)
+                                        return "设置已修改，需点击右侧「重启」后生效";
+                                    if (!Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0)
+                                        return "已开启 · 高刷屏幕上自动混合相邻帧平滑画面（切换开关需重启应用生效）";
+                                    return "已关闭 · 当前为最低延迟原帧直出模式（切换开关需重启应用生效）";
+                                }
                                 Item { Layout.fillWidth: true }
                                 DesktopSwitch {
-                                    checked: Chiaki.settings.directFrameMapping
-                                    onToggled: Chiaki.settings.directFrameMapping = checked
+                                    checked: !Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0
+                                    onToggled: {
+                                        if (checked) {
+                                            Chiaki.settings.directFrameMapping = false;
+                                            if (Chiaki.settings.placeboFrameMixer === 0)
+                                                Chiaki.settings.placeboFrameMixer = 2; // Hermite
+                                        } else {
+                                            Chiaki.settings.directFrameMapping = true;
+                                            Chiaki.settings.placeboFrameMixer = 0; // None
+                                        }
+                                        if (Chiaki.window.directFrameMappingActive !== Chiaki.settings.directFrameMapping) {
+                                            root.showConfirmDialog(
+                                                "需要重启应用",
+                                                "切换高刷插帧开关需要重启应用才能生效，是否立即重启？",
+                                                () => {
+                                                    if (Chiaki.settings.restartApplication())
+                                                        Qt.quit();
+                                                }
+                                            );
+                                        }
+                                    }
+                                }
+                                DesktopButton {
+                                    text: "重启"
+                                    hPadding: 12
+                                    onClicked: {
+                                        if (Chiaki.settings.restartApplication())
+                                            Qt.quit();
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                label: "插帧平滑算法"
+                                hint: (!Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0)
+                                    ? "串流中按 Ctrl+O 可实时切换对比不同平滑度（推荐 Hermite）"
+                                    : "开启上方「一键高刷插帧 / 帧平滑」后可选择算法"
+                                DesktopComboBox {
+                                    Layout.fillWidth: true
+                                    model: ["Oversample (锐利低模糊)", "Hermite (推荐 · 平衡)", "Linear (柔和)", "Cubic (高平滑)"]
+                                    enabled: !Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0
+                                    currentIndex: (Chiaki.settings.placeboFrameMixer === 0 || Chiaki.settings.directFrameMapping)
+                                        ? 1
+                                        : Math.max(0, Math.min(3, Chiaki.settings.placeboFrameMixer - 1))
+                                    onActivated: Chiaki.settings.placeboFrameMixer = currentIndex + 1
                                 }
                             }
 
