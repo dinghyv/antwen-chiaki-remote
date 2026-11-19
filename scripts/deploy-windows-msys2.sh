@@ -121,6 +121,13 @@ for dll_dir in "$msys_prefix/bin" "/clangarm64/bin" "$msys_prefix/mingw64/bin"; 
 done
 shopt -u nullglob
 
+# Stage WebView2Loader.dll (loaded dynamically via LoadLibraryW at runtime)
+script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$script_root/third-party/webview2/WebView2Loader.dll" && ! -e "$output_dir/WebView2Loader.dll" ]]; then
+    echo "Staging WebView2Loader.dll"
+    cp "$script_root/third-party/webview2/WebView2Loader.dll" "$output_dir/"
+fi
+
 windeployqt6.exe --no-translations --qmldir="$qml_dir" "$output_dir/$(basename "$exe_path")"
 
 # Remove system-provided DLLs that Windows already supplies and

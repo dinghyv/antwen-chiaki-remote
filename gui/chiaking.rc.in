@@ -27,7 +27,7 @@ BEGIN
             VALUE "FileVersion", VER_FILEVERSION_STR
             VALUE "InternalName", "Antwen Remote"
             VALUE "LegalCopyright", "AGPLv3 Stret Pea 2022"
-            VALUE "OriginalFilename", "chiaki.exe"
+            VALUE "OriginalFilename", "antwen-remote.exe"
             VALUE "ProductName", "Antwen Remote"
             VALUE "ProductVersion", VER_PRODUCTVERSION_STR
         END

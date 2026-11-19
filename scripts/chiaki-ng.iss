@@ -4,7 +4,7 @@
 #define MyAppName "Antwen Remote"
 #define MyAppPublisher "Street Pea"
 #define MyAppURL "https://chiaki-ng.github.io/chiaki-ng/"
-#define MyAppExeName "chiaki.exe"
+#define MyAppExeName "antwen-remote.exe"
 #define MyAppPath "..\chiaki-ng-Win"
 #define MyAppVersion() \
   GetVersionComponents(MyAppPath + "\" + MyAppExeName, Local[0], Local[1], Local[2], Local[3]), \

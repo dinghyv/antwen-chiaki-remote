@@ -175,6 +175,9 @@ set_target_properties(chiaki PROPERTIES
 		MACOSX_BUNDLE_GUI_IDENTIFIER "org.streetpea.chiaking"
 		MACOSX_BUNDLE_ICON_FILE chiaking.icns
 		RESOURCE "${RESOURCE_FILES}")
+if(WIN32)
+	set_target_properties(chiaki PROPERTIES OUTPUT_NAME "antwen-remote")
+endif()
 
 install(TARGETS chiaki
 		RUNTIME DESTINATION bin
