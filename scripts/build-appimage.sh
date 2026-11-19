@@ -121,4 +121,10 @@ for nss_module in libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so; 
         exit 1
     fi
 done
-mv chiaki-ng-${ARCH}.AppImage chiaki-ng.AppImage
+appimage_out="$(find . -maxdepth 1 -type f -name "*-${ARCH}.AppImage" ! -name 'linuxdeploy*' ! -name 'appimagetool*' | head -n 1)"
+if [ -z "${appimage_out}" ]; then
+    echo "Failed to locate generated AppImage in $(pwd)" >&2
+    ls -la >&2
+    exit 1
+fi
+mv "${appimage_out}" chiaki-ng.AppImage

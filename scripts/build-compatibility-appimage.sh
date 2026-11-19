@@ -47,4 +47,10 @@ export LD_LIBRARY_PATH="`pwd`/sdl2-prefix/lib:$LD_LIBRARY_PATH"
 export EXTRA_QT_PLUGINS=opengl
 
 ./linuxdeploy-x86_64.AppImage --appdir="${appdir}" -e "${appdir}/usr/bin/chiaki" -d "${appdir}/usr/share/applications/chiaking.desktop" --plugin qt --output appimage
-mv chiaki-ng-x86_64.AppImage chiaki-ng-compatibility.AppImage
+appimage_out="$(find . -maxdepth 1 -type f -name '*-x86_64.AppImage' ! -name 'linuxdeploy*' ! -name 'appimagetool*' | head -n 1)"
+if [ -z "${appimage_out}" ]; then
+    echo "Failed to locate generated AppImage in $(pwd)" >&2
+    ls -la >&2
+    exit 1
+fi
+mv "${appimage_out}" chiaki-ng-compatibility.AppImage
