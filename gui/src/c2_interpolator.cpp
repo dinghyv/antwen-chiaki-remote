@@ -1071,7 +1071,15 @@ bool C2Interpolator::process(const struct pl_frame *newest_src,
             fw = static_cast<int>(cw + 0.5f);
             fh = static_cast<int>(ch + 0.5f);
         } else {
-            pl_frame_size(newest_src, &fw, &fh);
+            for (int i = 0; i < newest_src->num_planes; ++i) {
+                const auto &pl = newest_src->planes[i];
+                if (!pl.texture)
+                    continue;
+                if (pl.texture->params.w > fw)
+                    fw = pl.texture->params.w;
+                if (pl.texture->params.h > fh)
+                    fh = pl.texture->params.h;
+            }
         }
 
         if (ensureDimensions(fw, fh)) {

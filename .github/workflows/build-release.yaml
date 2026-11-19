@@ -1,45 +1,27 @@
-name: Create chiaki-ng release
+name: Create antwen-remote release
 
 on:
   push:
-    tags: [ 'v*.*.*' ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag name (e.g. v1.10.1, leave empty to use v<CHIAKI_VERSION>)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
-  create-release:
-    name: Upload release
-    runs-on: ubuntu-latest
-    # RELEASE_PAT is an environment secret, so publishing waits for approval
-    environment: release
-    permissions:
-      contents: write
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        ref: ${{ github.ref }}
-    - name: generate release notes
-      working-directory: ${{ github.workspace }}
-      run: |
-        # subject and body only, so a signed tag's signature stays out of the notes
-        echo >> doc/release_notes.md
-        git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' ${GITHUB_REF_NAME} >> doc/release_notes.md
-
-    - uses: ncipollo/release-action@v1
-      id: maker
-      with:
-        # a tag like v1.10.1-rc1 makes a pre-release, to test the release build before the real tag
-        prerelease: ${{ contains(github.ref_name, '-') }}
-        allowUpdates: true
-        bodyFile: "${{ github.workspace }}/doc/release_notes.md"
-        token: "${{ secrets.RELEASE_PAT }}"
-    outputs:
-      upload_url: ${{ steps.maker.outputs.upload_url }}
-
   build-windows_x64-msys2:
-    name: Build windows msys2 version
+    name: Build Windows x64 (MSYS2)
     runs-on: windows-latest
-    permissions:
-      contents: write
-    needs: create-release
     env:
       sdl2_compat_tag: 2.32.74
     defaults:
@@ -93,13 +75,13 @@ jobs:
             vulkan:p
             vulkan-headers:p
             compiler-rt:p
-            
+
       - name: Install python protobuf and zip
         run: |
           pip install protobuf
           pacman -S git make unzip zip --noconfirm
 
-      - name: Build libbplacebo
+      - name: Build libplacebo
         run: |
           scripts/build-libplacebo-windows.sh
 
@@ -117,34 +99,26 @@ jobs:
           INSTALL_PREFIX=/mingw64 scripts/build-hidapi.sh .
           cp /mingw64/lib/pkgconfig/sdl2-compat.pc /mingw64/lib/pkgconfig/sdl2.pc
 
-      - name: Configure chiaki-ng
+      - name: Configure antwen-remote
         run: |
           cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCHIAKI_ENABLE_CLI=OFF
 
-      - name: Build chiaki-ng
+      - name: Build antwen-remote
         run: |
           cmake --build build --config Release --clean-first --target chiaki
-          
-      - name: Deploy chiaki-ng
-        run: |
-          ./scripts/deploy-windows-msys2.sh chiaki-ng-Win build/gui/chiaki.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /mingw64 gui/src/qml
 
-      - name: Package chiaki-ng
+      - name: Deploy antwen-remote
+        run: |
+          ./scripts/deploy-windows-msys2.sh chiaki-ng-Win build/gui/antwen-remote.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /mingw64 gui/src/qml
+
+      - name: Package portable zip
         run: |
           CHIAKI_VERSION_MAJOR="$(grep 'CHIAKI_VERSION_MAJOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
-          RELEASE_PACKAGE_FILE="chiaki-ng-win_x64-MSYS2-portable-$CHIAKI_VERSION_MAJOR.$CHIAKI_VERSION_MINOR.$CHIAKI_VERSION_PATCH.zip"
-          zip -r $RELEASE_PACKAGE_FILE chiaki-ng-Win
-          echo "RELEASE_PACKAGE_PATH=${RELEASE_PACKAGE_FILE}" >> $GITHUB_ENV
-
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
-        with:
-          path: ${{ env.RELEASE_PACKAGE_PATH }}
-          upload-release-files: true
-          if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          PORTABLE_FILE="antwen-remote-win_x64-MSYS2-portable-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.zip"
+          zip -r "$PORTABLE_FILE" chiaki-ng-Win
+          echo "PORTABLE_FILE=$PORTABLE_FILE" >> "$GITHUB_ENV"
 
       - name: Compile .ISS to .EXE Installer
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.9
@@ -154,22 +128,28 @@ jobs:
 
       - name: Rename installer
         run: |
-          cp chiaki-ng-windows-installer.exe chiaki-ng-win_x64-MSYS2-installer.exe
+          CHIAKI_VERSION_MAJOR="$(grep 'CHIAKI_VERSION_MAJOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+          CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+          CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
+          INSTALLER_FILE="antwen-remote-win_x64-MSYS2-installer-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.exe"
+          cp AntwenRemote-windows-installer.exe "$INSTALLER_FILE"
+          echo "INSTALLER_FILE=$INSTALLER_FILE" >> "$GITHUB_ENV"
 
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
+      - name: Upload Windows x64 Artifacts
+        uses: actions/upload-artifact@v7
         with:
-          path: chiaki-ng-win_x64-MSYS2-installer.exe
-          upload-release-files: true
+          name: release-windows-x64
+          path: |
+            ${{ env.PORTABLE_FILE }}
+            ${{ env.INSTALLER_FILE }}
           if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          retention-days: 7
 
   build-windows_arm64-msys2:
-    name: Build windows msys2 arm version
+    name: Build Windows arm64 (MSYS2)
     runs-on: windows-11-arm
-    permissions:
-      contents: write
-    needs: create-release
+    env:
+      sdl2_compat_tag: 2.32.74
     defaults:
       run:
         shell: msys2 {0}
@@ -221,13 +201,13 @@ jobs:
             spirv-cross:p
             vulkan:p
             vulkan-headers:p
-            
+
       - name: Install python protobuf and zip
         run: |
           pip install protobuf
           pacman -S git make unzip zip --noconfirm
 
-      - name: Build libbplacebo
+      - name: Build libplacebo
         run: |
           scripts/build-libplacebo-windows-arm.sh
 
@@ -244,40 +224,26 @@ jobs:
           INSTALL_PREFIX=/clangarm64 scripts/build-sdl2-compat.sh .
           cp /clangarm64/lib/pkgconfig/sdl2-compat.pc /clangarm64/lib/pkgconfig/sdl2.pc
 
-      - name: Configure chiaki-ng
+      - name: Configure antwen-remote
         run: |
           cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCHIAKI_ENABLE_CLI=OFF
 
-      - name: Build chiaki-ng
+      - name: Build antwen-remote
         run: |
           cmake --build build --config Release --clean-first --target chiaki
-          
-      - name: Deploy chiaki-ng
-        run: |
-          ./scripts/deploy-windows-msys2.sh chiaki-ng-Win build/gui/chiaki.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /clangarm64 gui/src/qml
 
-      - name: Package chiaki-ng
+      - name: Deploy antwen-remote
+        run: |
+          ./scripts/deploy-windows-msys2.sh chiaki-ng-Win build/gui/antwen-remote.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /clangarm64 gui/src/qml
+
+      - name: Package portable zip
         run: |
           CHIAKI_VERSION_MAJOR="$(grep 'CHIAKI_VERSION_MAJOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
-          RELEASE_PACKAGE_FILE="chiaki-ng-win_arm64-MSYS2-portable-$CHIAKI_VERSION_MAJOR.$CHIAKI_VERSION_MINOR.$CHIAKI_VERSION_PATCH.zip"
-          zip -r $RELEASE_PACKAGE_FILE chiaki-ng-Win
-          echo "RELEASE_PACKAGE_PATH=${RELEASE_PACKAGE_FILE}" >> $GITHUB_ENV
-
-      - name: Compile .ISS to .EXE Installer
-        uses: Minionguyjpro/Inno-Setup-Action@v1.2.9
-        with:
-          path: "scripts/chiaki-ng.iss"
-          options: /O+
-
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
-        with:
-          path: ${{ env.RELEASE_PACKAGE_PATH }}
-          upload-release-files: true
-          if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          PORTABLE_FILE="antwen-remote-win_arm64-MSYS2-portable-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.zip"
+          zip -r "$PORTABLE_FILE" chiaki-ng-Win
+          echo "PORTABLE_FILE=$PORTABLE_FILE" >> "$GITHUB_ENV"
 
       - name: Compile .ISS to .EXE Installer
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.9
@@ -287,130 +253,26 @@ jobs:
 
       - name: Rename installer
         run: |
-          cp chiaki-ng-windows-installer.exe chiaki-ng-win_arm64-MSYS2-installer.exe
+          CHIAKI_VERSION_MAJOR="$(grep 'CHIAKI_VERSION_MAJOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+          CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+          CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
+          INSTALLER_FILE="antwen-remote-win_arm64-MSYS2-installer-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.exe"
+          cp AntwenRemote-windows-installer.exe "$INSTALLER_FILE"
+          echo "INSTALLER_FILE=$INSTALLER_FILE" >> "$GITHUB_ENV"
 
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
-        with:
-          path: chiaki-ng-win_arm64-MSYS2-installer.exe
-          upload-release-files: true
-          if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
-
-  build-mac_arm64_github:
-    name: Build macOSX arm64 version Github
-    runs-on: macos-15
-    permissions:
-      contents: read
-    needs: create-release
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Install protobuf
-        run: |
-          pip3 install --user 'protobuf>=5,<6' --break-system-packages
-      - name: Install brew dependencies
-        run: |
-          brew update
-          brew uninstall pkgconfig || true
-          brew install qt@6 ffmpeg pkgconfig opus openssl@3 cmake ninja nasm protobuf@29 speexdsp libplacebo wget python-setuptools json-c miniupnpc libevent
-          # OpenSSL 4 headers in the Homebrew prefix would shadow openssl@3; the bundled curl needs 3
-          brew unlink openssl@4 || true
-
-      - name: Install sdl2-compat
-        run: |
-          sudo INSTALL_PREFIX=/usr/local scripts/build-sdl2-compat.sh
-          sudo cp /usr/local/lib/pkgconfig/sdl2-compat.pc /usr/local/lib/pkgconfig/sdl2.pc
-
-      - name: Configure chiaki-ng
-        run: |
-          cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCHIAKI_ENABLE_CLI=OFF -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF -DOPENSSL_ROOT_DIR="$(brew --prefix)/opt/openssl@3" -DOPENSSL_INCLUDE_DIR="$(brew --prefix)/opt/openssl@3/include" -DOPENSSL_CRYPTO_LIBRARY="$(brew --prefix)/opt/openssl@3/lib/libcrypto.dylib" -DOPENSSL_SSL_LIBRARY="$(brew --prefix)/opt/openssl@3/lib/libssl.dylib" -DCMAKE_PREFIX_PATH="$(brew --prefix)/opt/openssl@3;$(brew --prefix)/opt/qt@6;$(brew --prefix)/opt/protobuf@29"
-
-      - name: Build chiaki-ng
-        run: |
-          export CPATH=$(brew --prefix)/opt/ffmpeg/include
-          cmake --build build --config Release --clean-first --target chiaki
-
-      - name: Deploy chiaki-ng
-        run: |
-          rm -rf chiaki-ng.app chiaki-ng.dmg
-          cp -a build/gui/chiaki.app chiaki-ng.app
-          cp scripts/qtwebengine_import.qml gui/src/qml/
-          $(brew --prefix)/opt/qt@6/bin/macdeployqt chiaki-ng.app -qmldir="$PWD/gui/src/qml" -libpath=$(brew --prefix)/lib
-          mkdir -p chiaki-ng.app/Contents/Resources/vulkan/icd.d
-          wget https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar && tar xf MoltenVK-macos.tar
-          cp MoltenVK/MoltenVK/dynamic/dylib/macOS/* chiaki-ng.app/Contents/Resources/vulkan/icd.d
-          $(brew --prefix)/opt/qt@6/bin/macdeployqt chiaki-ng.app -qmldir="$PWD/gui/src/qml" -libpath=$(brew --prefix)/lib
-          ln -s ../../../../../../../Frameworks chiaki-ng.app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents
-          cp /usr/local/lib/libSDL3.dylib chiaki-ng.app/Contents/MacOS/libSDL3.dylib
-          cp /usr/local/lib/libSDL2-2.0.0.dylib chiaki-ng.app/Contents/MacOS/libSDL2-2.0.0.dylib
-          install_name_tool -id @executable_path/libSDL3.dylib chiaki-ng.app/Contents/MacOS/libSDL3.dylib
-          install_name_tool -id @executable_path/libSDL2-2.0.0.dylib chiaki-ng.app/Contents/MacOS/libSDL2-2.0.0.dylib
-          install_name_tool -change /usr/local/lib/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
-          install_name_tool -change @rpath/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
-          install_name_tool -change /opt/homebrew/lib/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
-          install_name_tool -change /usr/local/lib/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng.app/Contents/MacOS/chiaki || true
-          install_name_tool -change @rpath/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng.app/Contents/MacOS/chiaki || true
-          install_name_tool -change /opt/homebrew/lib/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng.app/Contents/MacOS/chiaki || true
-          ln -s libvulkan.1.dylib chiaki-ng.app/Contents/Frameworks/vulkan
-          # tar keeps the bundle's symlinks, which an artifact upload alone would not
-          tar -czf chiaki-ng-macos_arm64-unsigned.tar.gz chiaki-ng.app
-
-      - name: Hand the unsigned app to the signing job
+      - name: Upload Windows arm64 Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: chiaki-ng-macos_arm64-unsigned
-          path: chiaki-ng-macos_arm64-unsigned.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-
-  sign-mac_arm64:
-    name: Sign and notarize macOS arm64
-    runs-on: macos-15
-    # The Developer ID certificate and notary key are secrets of this environment, which only serves
-    # v* tags (only the repository admin can create those); the build job above never sees them
-    environment: release
-    permissions:
-      contents: write
-    needs: [create-release, build-mac_arm64_github]
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Get the unsigned app
-        uses: actions/download-artifact@v8
-        with:
-          name: chiaki-ng-macos_arm64-unsigned
-
-      - name: Unpack the app
-        run: tar -xzf chiaki-ng-macos_arm64-unsigned.tar.gz
-
-      - uses: ./.github/actions/sign-macos
-        with:
-          certificate-p12: ${{ secrets.MACOS_CERT_P12 }}
-          certificate-password: ${{ secrets.MACOS_CERT_PASSWORD }}
-          notary-key-p8: ${{ secrets.NOTARY_KEY_P8 }}
-          notary-key-id: ${{ secrets.NOTARY_KEY_ID }}
-          notary-issuer-id: ${{ secrets.NOTARY_ISSUER_ID }}
-          dmg: chiaki-ng-macos_arm64-Release.dmg
-
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
-        with:
+          name: release-windows-arm64
           path: |
-            chiaki-ng-macos_arm64-Release.dmg
+            ${{ env.PORTABLE_FILE }}
+            ${{ env.INSTALLER_FILE }}
           if-no-files-found: error
-          upload-release-files: true
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          retention-days: 7
 
   build-appimage_x64:
-    name: Build chiaki-ng appimage_x64
+    name: Build Linux x86_64 AppImage
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    needs: create-release
-    
     steps:
       - name: Setup Podman
         run: |
@@ -439,22 +301,18 @@ jobs:
             --cap-add SYS_ADMIN \
             -t docker.io/streetpea/chiaki-ng-builder:qt6.9.3 \
             /bin/bash -c "sudo -E scripts/build-appimage.sh /build/appdir"
-          cp appimage/chiaki-ng.AppImage appimage/chiaki-ng.AppImage_x86_64
+          cp appimage/chiaki-ng.AppImage appimage/antwen-remote-linux_x86_64.AppImage
 
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
+      - name: Upload Linux x86_64 Artifact
+        uses: actions/upload-artifact@v7
         with:
-          path: |
-            chiaki-ng/appimage/chiaki-ng.AppImage_x86_64
-          upload-release-files: true
+          name: release-linux-x64
+          path: chiaki-ng/appimage/antwen-remote-linux_x86_64.AppImage
           if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          retention-days: 7
 
   build-appimage_arm64:
-    name: Build chiaki-ng appimage_arm64
-    permissions:
-      contents: write
-    needs: create-release
+    name: Build Linux arm64 AppImage
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Setup Podman
@@ -484,13 +342,71 @@ jobs:
             --cap-add SYS_ADMIN \
             -t docker.io/streetpea/chiaki-ng-builder:qt6.9.3 \
             /bin/bash -c "sudo -E scripts/build-appimage.sh /build/appdir"
-          cp appimage/chiaki-ng.AppImage appimage/chiaki-ng.AppImage_arm64
+          cp appimage/chiaki-ng.AppImage appimage/antwen-remote-linux_arm64.AppImage
 
-      - name: Upload chiaki-ng Artifact
-        uses: nanoufo/action-upload-artifacts-and-release-assets@v2
+      - name: Upload Linux arm64 Artifact
+        uses: actions/upload-artifact@v7
         with:
-          path: |
-            chiaki-ng/appimage/chiaki-ng.AppImage_arm64
-          upload-release-files: true
+          name: release-linux-arm64
+          path: chiaki-ng/appimage/antwen-remote-linux_arm64.AppImage
           if-no-files-found: error
-          release-upload-url: ${{ needs.create-release.outputs.upload_url }}
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs:
+      - build-windows_x64-msys2
+      - build-windows_arm64-msys2
+      - build-appimage_x64
+      - build-appimage_arm64
+    if: always() && (needs.build-windows_x64-msys2.result == 'success' || needs.build-windows_arm64-msys2.result == 'success' || needs.build-appimage_x64.result == 'success' || needs.build-appimage_arm64.result == 'success')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify artifacts exist
+        run: |
+          ls -lh release-assets/
+          test -n "$(ls -A release-assets)"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            VER_MAJOR="$(grep 'CHIAKI_VERSION_MAJOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+            VER_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
+            VER_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
+            TAG="v${VER_MAJOR}.${VER_MINOR}.${VER_PATCH}"
+          fi
+
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == *-* ]] || [[ "$INPUT_PRERELEASE" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --target "${{ github.sha }}" \
+              --title "Antwen Remote $TAG" \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi
+
+          gh release upload "$TAG" release-assets/* --clobber
