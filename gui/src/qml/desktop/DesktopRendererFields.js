@@ -105,7 +105,7 @@ function groups(settings, mainWindow) {
                 if (mainWindow.directFrameMappingActive)
                     return "当前使用直接帧映射。请在「设置 → 解码与渲染」关闭直接帧映射并重启。";
                 return "Frame Mixer · 默认 (None) · 时间域帧混合（对所有画质预设均有效，串流中可实时切换）";
-            }, kind: "choice", read: () => settings.placeboFrameMixer, write: value => { settings.placeboFrameMixer = value; }, shown: () => (true), editable: () => (!mainWindow.directFrameMappingActive), options: [("None (关闭)"), ("Oversample"), ("Hermite"), ("Linear"), ("Cubic")] }
+            }, kind: "choice", read: () => settings.placeboFrameMixer, write: value => { settings.placeboFrameMixer = value; }, shown: () => (true), editable: () => (!mainWindow.directFrameMappingActive), options: [("None (关闭)"), ("Oversample"), ("Hermite"), ("Linear"), ("Cubic"), ("运动补偿 (C2 真帧生成)")] }
         ] },
     ];
 }

@@ -116,7 +116,8 @@ enum class PlaceboFrameMixer {
 	Oversample,
 	Hermite,
 	Linear,
-	Cubic
+	Cubic,
+	MotionComp
 };
 
 enum class PlaceboDeinterlacePreset {

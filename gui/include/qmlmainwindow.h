@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "c2_interpolator.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -11,6 +12,7 @@
 #include <QLoggingCategory>
 #include <deque>
 #include <atomic>
+#include <memory>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -320,6 +322,11 @@ private:
     const struct pl_filter_config *effectiveFrameMixerConfig(const struct pl_render_params *render_params = nullptr) const;
     bool effectiveFrameMixerEnabled(const struct pl_render_params *render_params = nullptr) const;
     bool configuredFrameMixerEnabledForScheduling() const;
+    bool effectiveMotionCompEnabled() const;
+    std::unique_ptr<C2Interpolator> c2_interpolator;
+    QAtomicInteger<int> c2_interpolator_reset_pending = 0;
+    quint64 c2_last_queue_resets = 0;
+    bool c2_was_active = false;
     bool has_video = false;
     struct pl_queue_params qparams;
     struct pl_frame_mix frame_mix;

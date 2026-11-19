@@ -3022,6 +3022,7 @@ QmlMainWindow::~QmlMainWindow()
             pl_tex_destroy(gpu, &tex);
         if (render_backend == RenderBackend::Vulkan && quick_sem)
             pl_vulkan_sem_destroy(gpu, &quick_sem);
+        c2_interpolator.reset();
     }
 
     {
@@ -3476,6 +3477,8 @@ static const struct pl_filter_config *frame_mixer_config(Settings *settings)
         return pl_find_filter_config("linear", PL_FILTER_FRAME_MIXING);
     case PlaceboFrameMixer::Cubic:
         return pl_find_filter_config("cubic", PL_FILTER_FRAME_MIXING);
+    case PlaceboFrameMixer::MotionComp:
+        return pl_find_filter_config("hermite", PL_FILTER_FRAME_MIXING);
     }
 
     return pl_find_filter_config("oversample", PL_FILTER_FRAME_MIXING);
@@ -3528,6 +3531,12 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     }
 
     return frame_mixer_config(settings) != nullptr;
+}
+
+bool QmlMainWindow::effectiveMotionCompEnabled() const
+{
+    return !bypass_frame_queue && settings &&
+           settings->GetPlaceboFrameMixer() == PlaceboFrameMixer::MotionComp;
 }
 
 void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
@@ -5807,6 +5816,7 @@ renderer_backend_ready:
                     qCWarning(chiakiGui) << "Resetting the frame queue while a render still uses it after waiting 1 s";
                 pl_queue_reset(placebo_queue);
                 placebo_queue_resets++;
+                c2_interpolator_reset_pending.storeRelease(1);
                 queue_rollback_pending = false;
                 newest_queued_frame_pts = -1.0;
             }
@@ -8384,11 +8394,53 @@ void QmlMainWindow::render()
         startup_video_visible_pending.storeRelease(1);
     }
 
+    const bool motion_comp_wanted = effectiveMotionCompEnabled();
+    if (!motion_comp_wanted && c2_was_active && c2_interpolator) {
+        c2_interpolator->reset();
+    }
+    c2_was_active = motion_comp_wanted;
+
+    bool c2_rendered = false;
+    bool c2_interpolated = false;
+    struct pl_frame c2_out_frame = {};
+    if (motion_comp_wanted && frame_mix.num_frames > 0 && placeboGpu()) {
+        if (!c2_interpolator) {
+            c2_interpolator = std::make_unique<C2Interpolator>(placebo_log, placeboGpu());
+        }
+        const bool c2_reset = (c2_interpolator_reset_pending.fetchAndStoreRelaxed(0) != 0) ||
+                              (c2_last_queue_resets != frame_mix_resets);
+        c2_last_queue_resets = frame_mix_resets;
+
+        const struct pl_frame *newest_src = nullptr;
+        uint64_t newest_sig = 0;
+        double newest_pts_s = 0.0;
+        for (int i = frame_mix.num_frames - 1; i >= 0; --i) {
+            const struct pl_frame *candidate = frame_mix.frames[i];
+            if (candidate && candidate->num_planes > 0) {
+                newest_src = candidate;
+                newest_sig = frame_mix.signatures ? frame_mix.signatures[i] : 0;
+                newest_pts_s = qparams.pts + (frame_mix.timestamps ? frame_mix.timestamps[i] : 0.0);
+                break;
+            }
+        }
+        if (newest_src && c2_interpolator->isSupported()) {
+            const uint64_t c2_now_us = chiaki_time_now_monotonic_us();
+            c2_rendered = c2_interpolator->process(
+                newest_src, newest_sig, newest_pts_s, c2_now_us, c2_reset,
+                &c2_out_frame, &c2_interpolated);
+        }
+    }
+
     const bool baseline_video_frame = stream_active &&
         frame_mix.num_frames > 0 && loading_transition_complete.loadAcquire() != 0;
     const bool collect_mix_telemetry = mixBaselineTelemetryEnabled() && baseline_video_frame;
     bool blended = false;
-    if (collect_mix_telemetry && mixer_active) {
+    if (c2_rendered) {
+        params.frame_mixer = nullptr;
+        params.info_callback = nullptr;
+        params.info_priv = nullptr;
+        blended = c2_interpolated;
+    } else if (collect_mix_telemetry && mixer_active) {
         params.info_priv = &blended;
         params.info_callback = [](void *priv, const pl_render_info *info) {
             if (info->stage == PL_RENDER_STAGE_BLEND && info->count > 1)
@@ -8400,9 +8452,12 @@ void QmlMainWindow::render()
         logLatencyStats("render_prep", render_call_begin_us - render_entry_us_local);
     if (render_call_begin_us >= render_setup_begin_us)
         logRenderSetupStats(render_call_begin_us, render_call_begin_us - render_setup_begin_us);
-    if (!(bypass_frame_queue
-        ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)
-        : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params)))
+    const bool render_ok = c2_rendered
+        ? pl_render_image(placebo_renderer, &c2_out_frame, &target_frame, &params)
+        : (bypass_frame_queue
+            ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)
+            : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params));
+    if (!render_ok)
     {
         qCWarning(chiakiGui) << "Failed to render Placebo frame!";
         close_started_frame(false);
@@ -8434,11 +8489,14 @@ void QmlMainWindow::render()
                     has_future = true;
             }
         }
+        const char *effective_mixer_name = c2_rendered
+            ? "motion"
+            : (params.frame_mixer ? params.frame_mixer->name : "none");
         g_c1_mix_baseline.recordRenderMix(
             static_cast<qint64>(chiaki_time_now_monotonic_us()),
             bypass_frame_queue,
             mixer_active,
-            params.frame_mixer ? params.frame_mixer->name : "none",
+            effective_mixer_name,
             timer_owned_playback,
             static_cast<int>(render_backend),
             present_vsync_enabled,

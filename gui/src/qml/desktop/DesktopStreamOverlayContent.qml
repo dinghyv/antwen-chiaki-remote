@@ -494,7 +494,8 @@ Item {
                         readonly property bool mixerWanted: !Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0
                         readonly property bool needsRestart: Chiaki.window.directFrameMappingActive !== Chiaki.settings.directFrameMapping
                         readonly property bool mixerActiveNow: !Chiaki.window.directFrameMappingActive && Chiaki.settings.placeboFrameMixer !== 0
-                        text: needsRestart ? "插帧 · 点此重启" : (mixerActiveNow ? "高刷插帧 · 开" : "高刷插帧 · 关")
+                        readonly property bool c2ActiveNow: mixerActiveNow && Chiaki.settings.placeboFrameMixer === 5
+                        text: needsRestart ? "插帧 · 点此重启" : (c2ActiveNow ? "C2插帧 · 开" : (mixerActiveNow ? "高刷插帧 · 开" : "高刷插帧 · 关"))
                         checkable: true
                         checked: needsRestart ? mixerWanted : mixerActiveNow
                         hPadding: 11
@@ -507,13 +508,13 @@ Item {
                                 return;
                             }
                             if (!Chiaki.window.directFrameMappingActive) {
-                                // Queue mode is already active: toggle mixer live without restart.
-                                Chiaki.settings.placeboFrameMixer = (Chiaki.settings.placeboFrameMixer === 0) ? 2 : 0;
+                                // Queue mode is already active: toggle C2 MotionComp vs Off live without restart.
+                                Chiaki.settings.placeboFrameMixer = (Chiaki.settings.placeboFrameMixer === 0) ? 5 : 0;
                             } else {
-                                // Currently in direct mode: enable queue+mixer and show one-click restart button.
+                                // Currently in direct mode: enable queue+C2 and show one-click restart button.
                                 Chiaki.settings.directFrameMapping = false;
                                 if (Chiaki.settings.placeboFrameMixer === 0)
-                                    Chiaki.settings.placeboFrameMixer = 2; // Hermite
+                                    Chiaki.settings.placeboFrameMixer = 5; // MotionComp (C2)
                             }
                         }
                         KeyNavigation.left: customButton

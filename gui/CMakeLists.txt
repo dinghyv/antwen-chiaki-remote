@@ -49,6 +49,8 @@ set(CORE_SOURCE_FILES
 	src/qmlcontroller.cpp
 	include/qmlsettings.h
 	src/qmlsettings.cpp
+	include/c2_interpolator.h
+	src/c2_interpolator.cpp
 	include/qmlsvgprovider.h
 	src/qmlsvgprovider.cpp
 	include/systemdinhibit.h
@@ -180,3 +182,22 @@ install(TARGETS chiaki
 install(FILES chiaking.desktop DESTINATION share/applications)
 install(FILES chiaking.png DESTINATION share/icons/hicolor/512x512/apps)
 install(FILES io.github.streetpea.Chiaki4deck.appdata.xml DESTINATION share/metainfo)
+
+if(CHIAKI_ENABLE_TESTS)
+	add_executable(test_c2_interpolator
+		tests/test_c2_interpolator.cpp
+		include/c2_interpolator.h
+		src/c2_interpolator.cpp
+	)
+	target_include_directories(test_c2_interpolator PRIVATE include)
+	target_link_libraries(test_c2_interpolator PRIVATE PkgConfig::LIBPLACEBO chiaki-lib)
+	add_test(NAME test_c2_interpolator COMMAND test_c2_interpolator)
+else()
+	add_executable(test_c2_interpolator EXCLUDE_FROM_ALL
+		tests/test_c2_interpolator.cpp
+		include/c2_interpolator.h
+		src/c2_interpolator.cpp
+	)
+	target_include_directories(test_c2_interpolator PRIVATE include)
+	target_link_libraries(test_c2_interpolator PRIVATE PkgConfig::LIBPLACEBO chiaki-lib)
+endif()

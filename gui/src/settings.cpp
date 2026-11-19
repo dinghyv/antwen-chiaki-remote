@@ -25,6 +25,7 @@ static const QMap<PlaceboFrameMixer, QString> placebo_frame_mixer_values = {
 	{ PlaceboFrameMixer::Hermite, "hermite" },
 	{ PlaceboFrameMixer::Linear, "linear" },
 	{ PlaceboFrameMixer::Cubic, "cubic" },
+	{ PlaceboFrameMixer::MotionComp, "motion" },
 };
 
 static const PlaceboFrameMixer placebo_frame_mixer_default = PlaceboFrameMixer::None;
@@ -35,6 +36,7 @@ static const QMap<QString, PlaceboFrameMixer> placebo_frame_mixer_lookup = {
 	{ "hermite", PlaceboFrameMixer::Hermite },
 	{ "linear", PlaceboFrameMixer::Linear },
 	{ "cubic", PlaceboFrameMixer::Cubic },
+	{ "motion", PlaceboFrameMixer::MotionComp },
 };
 
 static const QMap<PlaceboDeinterlacePreset, QString> placebo_deinterlace_preset_values = {

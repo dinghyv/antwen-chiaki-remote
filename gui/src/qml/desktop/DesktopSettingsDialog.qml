@@ -788,8 +788,11 @@ Item {
                                 hint: {
                                     if (Chiaki.window.directFrameMappingActive !== Chiaki.settings.directFrameMapping)
                                         return "设置已修改，需点击右侧「重启」后生效";
-                                    if (!Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0)
-                                        return "已开启 · 高刷屏幕上自动混合相邻帧平滑画面（切换开关需重启应用生效）";
+                                    if (!Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0) {
+                                        return Chiaki.settings.placeboFrameMixer === 5
+                                            ? "已开启 C2 运动补偿真帧生成 · 支持 30fps 去重与高刷补帧（切换开关需重启生效）"
+                                            : "已开启 · 高刷屏幕上自动混合相邻帧平滑画面（切换开关需重启应用生效）";
+                                    }
                                     return "已关闭 · 当前为最低延迟原帧直出模式（切换开关需重启应用生效）";
                                 }
                                 Item { Layout.fillWidth: true }
@@ -799,7 +802,7 @@ Item {
                                         if (checked) {
                                             Chiaki.settings.directFrameMapping = false;
                                             if (Chiaki.settings.placeboFrameMixer === 0)
-                                                Chiaki.settings.placeboFrameMixer = 2; // Hermite
+                                                Chiaki.settings.placeboFrameMixer = 5; // MotionComp (C2)
                                         } else {
                                             Chiaki.settings.directFrameMapping = true;
                                             Chiaki.settings.placeboFrameMixer = 0; // None
@@ -829,15 +832,15 @@ Item {
                             SettingRow {
                                 label: "插帧平滑算法"
                                 hint: (!Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0)
-                                    ? "串流中按 Ctrl+O 可实时切换对比不同平滑度（推荐 Hermite）"
+                                    ? "串流中按 Ctrl+O 可实时切换对比（推荐 C2 运动补偿，支持 30fps 游戏）"
                                     : "开启上方「一键高刷插帧 / 帧平滑」后可选择算法"
                                 DesktopComboBox {
                                     Layout.fillWidth: true
-                                    model: ["Oversample (锐利低模糊)", "Hermite (推荐 · 平衡)", "Linear (柔和)", "Cubic (高平滑)"]
+                                    model: ["Oversample (锐利低模糊)", "Hermite (混合 · 平衡)", "Linear (柔和)", "Cubic (高平滑)", "运动补偿插帧 (C2 · 真帧生成)"]
                                     enabled: !Chiaki.settings.directFrameMapping && Chiaki.settings.placeboFrameMixer !== 0
                                     currentIndex: (Chiaki.settings.placeboFrameMixer === 0 || Chiaki.settings.directFrameMapping)
-                                        ? 1
-                                        : Math.max(0, Math.min(3, Chiaki.settings.placeboFrameMixer - 1))
+                                        ? 4
+                                        : Math.max(0, Math.min(4, Chiaki.settings.placeboFrameMixer - 1))
                                     onActivated: Chiaki.settings.placeboFrameMixer = currentIndex + 1
                                 }
                             }
