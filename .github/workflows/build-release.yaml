@@ -117,7 +117,8 @@ jobs:
           CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
           PORTABLE_FILE="antwen-remote-win_x64-MSYS2-portable-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.zip"
-          zip -r "$PORTABLE_FILE" chiaki-ng-Win
+          rm -rf AntwenRemote-Win && cp -a chiaki-ng-Win AntwenRemote-Win
+          zip -r "$PORTABLE_FILE" AntwenRemote-Win
           echo "PORTABLE_FILE=$PORTABLE_FILE" >> "$GITHUB_ENV"
 
       - name: Compile .ISS to .EXE Installer
@@ -242,7 +243,8 @@ jobs:
           CHIAKI_VERSION_MINOR="$(grep 'CHIAKI_VERSION_MINOR' CMakeLists.txt | grep -Eo '[0-9]+')"
           CHIAKI_VERSION_PATCH="$(grep 'CHIAKI_VERSION_PATCH' CMakeLists.txt | grep -Eo '[0-9]+')"
           PORTABLE_FILE="antwen-remote-win_arm64-MSYS2-portable-${CHIAKI_VERSION_MAJOR}.${CHIAKI_VERSION_MINOR}.${CHIAKI_VERSION_PATCH}.zip"
-          zip -r "$PORTABLE_FILE" chiaki-ng-Win
+          rm -rf AntwenRemote-Win && cp -a chiaki-ng-Win AntwenRemote-Win
+          zip -r "$PORTABLE_FILE" AntwenRemote-Win
           echo "PORTABLE_FILE=$PORTABLE_FILE" >> "$GITHUB_ENV"
 
       - name: Compile .ISS to .EXE Installer
